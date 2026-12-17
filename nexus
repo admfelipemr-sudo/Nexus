@@ -14,7 +14,11 @@ start_backend() {
   else
     echo "[nexus] iniciando backend em :$PORT..."
     nohup "$PY" -m ultron.cli serve --port "$PORT" > /tmp/openultron-serve.log 2>&1 &
-    sleep 2
+    # O backend pode levar mais que 2 s para subir (modelos, DB, plugins).
+    for _ in $(seq 1 40); do
+      port_up "$PORT" && break
+      sleep 0.5
+    done
     if port_up "$PORT"; then echo "[nexus] backend OK"; else echo "[nexus] falhou ao iniciar, veja /tmp/openultron-serve.log"; return 1; fi
   fi
 }

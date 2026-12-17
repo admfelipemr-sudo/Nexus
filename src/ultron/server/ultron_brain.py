@@ -1523,7 +1523,12 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     guard = {
         "role": "system",
-        "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
+        "content": (
+            "Você é a Nexus, a IA pessoal do usuário neste PC. "
+            "Responda sempre em português brasileiro, mesmo que a mensagem ou o "
+            "histórico estejam em outro idioma. "
+            f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+        ),
     }
     said_before = [
         m["content"]

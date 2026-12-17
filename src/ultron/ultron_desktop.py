@@ -418,10 +418,12 @@ class Mouth:
             self.ready.put((gen, text, audio))
 
     def _loop(self) -> None:
-        import comtypes
         import sounddevice as sd
 
-        comtypes.CoInitialize()
+        if IS_WINDOWS:
+            import comtypes
+
+            comtypes.CoInitialize()
         while True:
             gen, text, audio = self.ready.get()
             if gen != self.gen:
@@ -434,8 +436,12 @@ class Mouth:
                         with AUDIO_LOCK:
                             sd.play(*audio)
                             sd.wait()
-                    else:
+                    elif IS_WINDOWS:
                         self._local(text, gen)
+                    else:
+                        log.warning(
+                            "Sem voz offline nesta plataforma; ignorando %r", text[:40]
+                        )
             except Exception:
                 log.warning("Speaking failed", exc_info=True)
             finally:
@@ -458,7 +464,7 @@ class Brain:
     SYSTEM = (
         "Você é o Nexus, assistente pessoal de IA do usuário neste PC. "
         "Fale de forma calma, confiante, direta e útil. "
-        "Responda em português brasileiro por padrão quando o usuário falar português. "
+        "Responda sempre em português brasileiro, mesmo que a mensagem esteja em outro idioma. "
         "Você está falando em voz alta: responda em 1 a 3 frases curtas, sem listas ou markdown."
     )
 
@@ -1328,19 +1334,41 @@ def watchdog() -> None:
         time.sleep(3)
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 def _acquire_single_instance() -> bool:
     if IS_WINDOWS:
         ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
         return ctypes.windll.kernel32.GetLastError() != 183
-    # Linux best-effort lock file
+    # Linux best-effort lock file; a crashed run can leave it behind, so a
+    # lock whose PID is no longer alive is taken over instead of blocking forever.
     lock = HOME_DIR / "desktop.lock"
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
-        return True
-    except FileExistsError:
-        return False
+    for _ in range(2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                pid = int(lock.read_text().strip() or "0")
+            except (OSError, ValueError):
+                pid = 0
+            if pid > 0 and _pid_alive(pid):
+                return False
+            try:
+                lock.unlink()
+            except OSError:
+                return False
+    return False
 
 
 def main() -> None:
