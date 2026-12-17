@@ -102,6 +102,59 @@ cmd_lembrete() {
   echo "[nexus] lembrete agendado para $valor"
 }
 
+cmd_skills() {
+  # Skills em ~/.openjarvis/skills/ (TOML plano ou diretório com SKILL.md)
+  ( cd "$ROOT" && "$PY" -m ultron.cli skill list )
+}
+
+cmd_aprovacoes() {
+  # Fila de aprovação do agente proativo (approvals.db) — não executa nada.
+  "$PY" - <<'PY'
+from ultron.tools.approval_store import ApprovalStore
+store = ApprovalStore()
+store.expire_stale()
+pendentes = store.list_pending()
+if not pendentes:
+    print("Nenhuma ação pendente de aprovação.")
+else:
+    print(f"{len(pendentes)} ação(ões) pendente(s):")
+    for a in pendentes:
+        print(f"  {a.id}  [{a.tier}] {a.action_type}: {a.description}")
+        print(f"        expira em {a.expires_at}")
+PY
+}
+
+cmd_decisao() {
+  # Uso: nexus aprovar <id> | nexus negar <id>
+  local decisao="$1" id="${2:-}"
+  if [ -z "$id" ]; then
+    echo "Uso: nexus $([ "$decisao" = approved ] && echo aprovar || echo negar) <id>" >&2
+    return 1
+  fi
+  "$PY" - "$decisao" "$id" <<'PY'
+import sys
+from ultron.tools.approval_store import ApprovalStore
+decisao, action_id = sys.argv[1], sys.argv[2]
+store = ApprovalStore()
+if store.get_action(action_id) is None:
+    print(f"[nexus] ação não encontrada: {action_id}", file=sys.stderr)
+    sys.exit(1)
+store.update_status(action_id, decisao)
+print(f"[nexus] {action_id} -> {decisao}")
+PY
+}
+
+cmd_persona() {
+  # persona         -> mostra SOUL.md
+  # persona editar  -> abre no editor
+  local arq="$HOME/.openjarvis/SOUL.md"
+  if [ "${1:-}" = "editar" ]; then
+    "${EDITOR:-nano}" "$arq"
+  else
+    cat "$arq"
+  fi
+}
+
 show_status() {
   echo "== Nexus =="
   echo "pasta: $ROOT"
@@ -127,7 +180,9 @@ menu() {
   echo "  5) Ver status"
   echo "  6) Conversar (chat interativo)"
   echo "  7) Ver memória"
-  echo "  8) Sair"
+  echo "  8) Ver skills"
+  echo "  9) Aprovações pendentes"
+  echo "  0) Sair"
   read -rp "> " choice
   case "${choice:-}" in
     1) start_hud ;;
@@ -137,7 +192,9 @@ menu() {
     5) show_status ;;
     6) cmd_chat ;;
     7) cmd_memoria ;;
-    8) exit 0 ;;
+    8) cmd_skills ;;
+    9) cmd_aprovacoes ;;
+    0) exit 0 ;;
     *) echo "Opção inválida."; exit 1 ;;
   esac
 }
@@ -154,17 +211,26 @@ case "${1:-menu}" in
   modelo) shift; cmd_modelo "$@" ;;
   memória|memoria) shift; cmd_memoria "$@" ;;
   lembrete) shift; cmd_lembrete "$@" ;;
+  skills) cmd_skills ;;
+  aprovações|aprovacoes) cmd_aprovacoes ;;
+  aprovar) shift; cmd_decisao approved "${1:-}" ;;
+  negar) shift; cmd_decisao denied "${1:-}" ;;
+  persona) shift; cmd_persona "$@" ;;
   ajuda|help|-h|--help)
-    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|chat|modelo|memoria|lembrete|ajuda]"
+    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|chat|modelo|memoria|lembrete|skills|aprovacoes|aprovar|negar|persona|ajuda]"
     echo "  chat <pergunta...>              pergunta única (sem pergunta: chat interativo)"
     echo "  modelo                          modelo atual + disponíveis"
     echo "  modelo <nome>                   troca o modelo padrão no config.toml (com backup)"
     echo "  memoria [arquivo|list|stats|search <termo>]"
     echo "  lembrete <texto> [--em \"YYYY-MM-DD HH:MM\"]   (padrão: amanhã 09:00)"
+    echo "  skills                          lista skills instaladas (~/.openjarvis/skills)"
+    echo "  aprovacoes                      mostra ações pendentes de aprovação"
+    echo "  aprovar <id> | negar <id>       decide uma ação pendente"
+    echo "  persona [editar]                mostra (ou edita) o SOUL.md"
     ;;
   *)
     echo "Comando desconhecido: $1"
-    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|chat|modelo|memoria|lembrete|ajuda]"
+    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|chat|modelo|memoria|lembrete|skills|aprovacoes|aprovar|negar|persona|ajuda]"
     exit 1
     ;;
 esac

@@ -2,7 +2,9 @@
 
 > Status: Fase 0 ✅ (branch `nexus`, commit `0ecbc93`) · Fase 1 ✅ (SOUL/USER/MEMORY pt-BR em
 > `~/.openjarvis/` + subcomandos `chat/modelo/memoria/lembrete` no wrapper + `~/.local/bin/nexus`
-> repointado, backups `*.bak-pre-nexus-ptbr`) · Fases 2–5 pendentes (voz Linux, hooks/skills ECC, consolidação).
+> repointado, backups `*.bak-pre-nexus-ptbr`) · Fase 4 parcial ✅ (persona NEXUS, skills .md,
+> `skills/aprovacoes/aprovar/negar/persona` no wrapper; gates = approvals.db nativo) ·
+> Fases 2–3 e 5 pendentes (voz Linux, consolidação).
 > Bases existentes (NÃO refazer): `~/OpenUltron` (fork codeWithNitish01/OpenUltron sobre
 > stanford open-jarvis/OpenJarvis, Apache-2.0), `~/nexus-portable/assistente.py`,
 > `~/nexus_pessoal.py`, runtime `~/.openjarvis/`.
