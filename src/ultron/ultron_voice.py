@@ -15,8 +15,8 @@ import threading
 
 import numpy as np
 
-VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
-PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
+VOICE = os.environ.get("ULTRON_VOICE", "pt-BR-FranciscaNeural")
+PITCH = os.environ.get("ULTRON_PITCH", "+0Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
 HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", "hi-IN-MadhurNeural")

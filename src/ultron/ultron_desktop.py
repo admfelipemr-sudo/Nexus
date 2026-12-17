@@ -68,7 +68,8 @@ _DEFAULTS = {
     "pause_s": 1.1,
 }
 _HALLUCINATION = re.compile(
-    r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
+    r"^\W*(thank you|thanks for watching|you|bye|\.+|okay|obrigad[oa]|legendas|tchau)\W*$",
+    re.I,
 )
 _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
@@ -80,6 +81,11 @@ _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
 _STT_HINTS = "Nexus, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome, Hyprland, terminal, browser."
+
+
+def _stt_lang() -> str:
+    """STT language: pt-BR by default; override with ULTRON_DESKTOP_STT_LANG."""
+    return os.environ.get("ULTRON_DESKTOP_STT_LANG", "pt")
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -491,7 +497,7 @@ class Brain:
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
-            full = full or "Sorry sir, I can't reach my brain right now."
+            full = full or "Desculpa, não consegui falar com o meu cérebro agora."
             pending = pending or full
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
@@ -502,14 +508,31 @@ class Brain:
 # -- ears ------------------------------------------------------------------------------------
 
 
+def _input_hostapi() -> int:
+    """Input host API for this OS (MME only exists on Windows)."""
+    import sounddevice as sd
+
+    names = [h["name"] for h in sd.query_hostapis()]
+    if IS_WINDOWS:
+        preferred = ("MME", "Windows WASAPI", "Windows DirectSound")
+    elif sys.platform == "darwin":
+        preferred = ("Core Audio",)
+    else:
+        preferred = ("PulseAudio", "PipeWire", "ALSA", "JACK")
+    for name in preferred:
+        if name in names:
+            return names.index(name)
+    return sd.default.hostapi
+
+
 def pick_mic(wanted: str) -> int | None:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    hostapi = _input_hostapi()
     mics = [
         (i, d["name"])
         for i, d in enumerate(sd.query_devices())
-        if d["max_input_channels"] > 0 and d["hostapi"] == mme
+        if d["max_input_channels"] > 0 and d["hostapi"] == hostapi
     ]
     if wanted:
         hit = next((i for i, n in mics if wanted.lower() in n.lower()), None)
@@ -528,12 +551,12 @@ def pick_mic(wanted: str) -> int | None:
 def list_mics() -> list[str]:
     import sounddevice as sd
 
-    mme = next(i for i, h in enumerate(sd.query_hostapis()) if h["name"] == "MME")
+    hostapi = _input_hostapi()
     return [
         d["name"]
         for d in sd.query_devices()
         if d["max_input_channels"] > 0
-        and d["hostapi"] == mme
+        and d["hostapi"] == hostapi
         and not _VIRTUAL.search(d["name"])
     ]
 
@@ -551,23 +574,22 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
-        # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
-        wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
-        stt = WhisperModel(
-            os.environ.get("ULTRON_DESKTOP_STT", "base.en"),
+        # One multilingual model serves both the wake burst and the main STT:
+        # half the memory, and no separate download for the detector.
+        model = WhisperModel(
+            os.environ.get("ULTRON_DESKTOP_STT", "base"),
             device="cpu",
             compute_type="int8",
         )
-        return wake, stt
+        return model, model
 
     @staticmethod
     def burst_text(wake, audio: np.ndarray) -> str:
         segs, _ = wake.transcribe(
             audio,
-            language="en",
+            language=_stt_lang(),
             beam_size=1,
-            hotwords="Ultron",
+            hotwords="Nexus",
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -699,7 +721,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say("Sim?")
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -708,7 +730,7 @@ class Ears:
         # ("bug boundary"). For more accuracy set ULTRON_DESKTOP_STT=small (about 4x slower on CPU).
         segs, _ = stt.transcribe(
             audio,
-            language="en",
+            language=_stt_lang(),
             beam_size=5,
             vad_filter=True,
             initial_prompt=_STT_HINTS,
