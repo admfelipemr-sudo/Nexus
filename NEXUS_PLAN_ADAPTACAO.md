@@ -1,0 +1,58 @@
+# NEXUS — Plano de adaptação (fundamento OpenJarvis/OpenUltron + padrões ECC)
+
+> Status: **PARADO PARA PLANEJAMENTO** — auditoria + pesquisa concluídas, nenhuma implementação nova.
+> Bases existentes (NÃO refazer): `~/OpenUltron` (fork codeWithNitish01/OpenUltron sobre
+> stanford open-jarvis/OpenJarvis, Apache-2.0), `~/nexus-portable/assistente.py`,
+> `~/nexus_pessoal.py`, runtime `~/.openjarvis/`.
+
+## 1. O que já existe (verificado em disco + logs)
+
+- OpenUltron superconjunto: agents/orchestrator, engines (Ollama/multi/cloud/NIM/LiteLLM/
+  OpenAI-compat), tools, memória DB, speech (Whisper/Kokoro/etc), scheduler, connectors,
+  20+ canais, MCP cliente/servidor, skills c/ scanner, security/guardrails/audit, evals/bench.
+- Rebrand Nexus parcial não-commitado: 14 arquivos (desktop, brain, pilot, gui_cmd, frontend).
+- Backend já rodou em :8000 (Engine multi, qwen2.5:3b, /health+/v1/models+/v1/approvals → 200).
+  Falhas conhecidas: `POST /v1/models/pull` → 501, `GET /ultron` → 404, ears STT quebrados no Linux
+  (`pick_mic`, hostapi MME inexistente, ultron_desktop.py:515).
+- API já dupla: OpenAI-compat (`/v1/chat/completions` SSE, `/v1/models`) + OpenAPI FastAPI
+  (`/openapi.json`, `/docs`) — routes.py / auth_middleware.py.
+- Portable: índice local de arquivos, notas/lembretes JSON. Pessoal: failover multi-provider
+  (Ollama→9router:4000→OpenRouter→HF→DeepInfra→Groq), PyQt6, persona feminina PT-BR.
+- Runtime: SOUL.md inglês genérico, MEMORY.md/USER.md vazios, skills/ vazia,
+  cloud-keys.env só nomes comentados (NVIDIA/OPENROUTER); cloud via OmniRoute 127.0.0.1:20128 ou env.
+- Ollama no ar c/ só qwen2.5:3b; 9router no ar :4000; Nexus :8000 desligado agora.
+
+## 2. Referências (pesquisa web/GitHub)
+
+| Fonte | Licença | Adotar no Nexus | Ignorar |
+|---|---|---|---|
+| OpenJarvis (Stanford) | Apache-2.0 | 5 primitives + registry (@register) + EventBus; fallback chain; evals energia/latência/custo | ML pesado (GRPO/spec-search) no início |
+| OpenUltron | Apache-2.0 | Voz offline, Voice ID, approval gates, redaction, loopback-only | Pilot mode (Windows-only, risco) no MVP; estética HUD Ultron |
+| ECC (affaan-m) | MIT | Skills .md sob demanda; hooks PreToolUse=approval gate, SessionStart=carrega memória, Stop=consolida; instincts c/ confiança revisável; evals pass@k; perfis minimal/standard/strict | ECC inteiro p/ coding (328 skills) — só padrões |
+| isair/jarvis | non-commercial custom | referência de comportamento (voz pt-en, MCP) | código (licença) |
+| Khoj | AGPL-3.0 | referência second-brain | embutir código |
+| AnythingLLM / Jan / Hermes | MIT / ver repos | referência RAG/UX/skills | — |
+
+## 3. Gaps reais (único trabalho novo)
+
+1. Wrapper `nexus` (OpenUltron/nexus + ~/.local/bin/nexus): faltam subcomandos
+   `chat <pergunta>`, `modelo <nome>`, `memoria`, `lembrete <texto>` em PT-BR.
+2. SOUL/USER/MEMORY vazios/genéricos; persona não configurável; PT-BR parcial (UI + respostas ES/EN no histórico).
+3. Ears STT/wakeword quebrados no Linux.
+4. Memória canônica indefinida: DB OpenUltron vs JSON portable/pessoal (3 memórias sobrepostas).
+5. `POST /v1/models/pull` 501; `skills/` runtime vazia; nexus_core/nexus_frontend vazios (descartar).
+
+## 4. Fases propostas (aguardando aprovação)
+
+- **Fase 0 — Decisões + backup/commit**: commit do rebrand atual em branch `nexus` (nunca commitar
+  secrets); decidir memória canônica e destino das 2 bases legadas (arquivar, não apagar).
+- **Fase 1 — Identidade PT-BR**: popular SOUL/USER/MEMORY (pt-BR, America/Sao_Paulo, persona configurável),
+  travar system prompt PT-BR, traduzir pontos críticos da UI.
+- **Fase 2 — CLI PT-BR**: subcomandos chat/modelo/memoria/lembrete no wrapper, reusando API :8000 existente.
+- **Fase 3 — Voz Linux**: corrigir pick_mic/ears (PipeWire/Pulse), STT/TTS pt-BR offline, testar wakeword.
+- **Fase 4 — Padrões ECC adaptados**: hooks de approval (enviar/apagar/comprar/postar = confirmação),
+  skills .md pessoais sob demanda, instincts c/ confiança+revisão, evals de regressão pessoais.
+- **Fase 5 — Consolidação**: importar índice/notas do portable p/ memória canônica; failover do pessoal
+  já coberto por engine multi/OmniRoute — validar e aposentar duplicatas.
+
+Regras: nunca remover o que funciona; segredos só em env; loopback-only; confirmar antes de enviar/apagar.

@@ -1,14 +1,14 @@
-"""Ultron desktop app: a tray icon that keeps Ultron running in the background
-and always listening for "Ultron".
+r"""Nexus desktop app: a tray icon that keeps Nexus running in the background
+and always listening for "Nexus".
 
-Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop
+Run:  .venv/bin/python -m ultron.ultron_desktop (Linux) or .venv\Scripts\pythonw.exe -m ultron.ultron_desktop (Windows)
 (the tray menu can also make it start with Windows).
 
 Privacy by design:
 - Microphone audio never leaves this PC. The wake word (openWakeWord) and
   speech-to-text (faster-whisper) both run locally. Only the sentence you say
-  after "Ultron" is sent, as text, to the Ultron server on 127.0.0.1.
-- After a reply Ultron listens for a follow-up for a few seconds only, so
+  after "Nexus" is sent, as text, to the Nexus server on 127.0.0.1.
+- After a reply Nexus listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
 - "Private voice" in the tray speaks with the offline Windows voice, so reply
   text isn't sent to Microsoft's online neural voice either.
@@ -25,6 +25,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -40,6 +41,9 @@ import numpy as np
 from ultron import voice_id
 from ultron.core.paths import get_config_dir
 
+IS_WINDOWS = sys.platform == "win32"
+IS_LINUX = sys.platform.startswith("linux")
+
 ROOT = Path(__file__).resolve().parents[2]
 HOME_DIR = get_config_dir()
 KEYS = HOME_DIR / "cloud-keys.env"
@@ -49,16 +53,16 @@ HUD_PORT = 5173  # ensure_services moves API/HUD to free ports if other apps hol
 HUD = "http://localhost:5173/ultron"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
-NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
-log = logging.getLogger("ultron.desktop")
+log = logging.getLogger("nexus.desktop")
 
 _DEFAULTS = {
     "listening": True,
     "private_voice": False,
     "mic": "",
-    "voice": "",  # "" = Ultron voice
+    "voice": "",  # "" = Nexus voice
     "wake_threshold": 0.5,
     "follow_up_s": 8,
     "pause_s": 1.1,
@@ -69,13 +73,13 @@ _HALLUCINATION = re.compile(
 _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
-# ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+# ponytail: speech-to-text spellings of "Nexus/Ultron"; add more here if it misses you.
+_ULTRON = r"(nexus|nexos|nexis|next us|hey nexus|ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
 _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+_STT_HINTS = "Nexus, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome, Hyprland, terminal, browser."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -87,7 +91,7 @@ _VIRTUAL = re.compile(
 def load_settings() -> dict:
     try:
         s = {**_DEFAULTS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
-        if s["voice"] == "en-GB-RyanNeural":  # the old Ultron voice -> Ultron's
+        if s["voice"] == "en-GB-RyanNeural":  # old default -> Nexus/Ultron voice
             s["voice"] = ""
         return s
     except (OSError, ValueError):
@@ -175,69 +179,35 @@ def _uses_local_omniroute() -> bool:
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
 
 
+def _ultron_cmd(*args: str) -> list[str]:
+    exe = ROOT / ".venv" / ("Scripts/ultron.exe" if IS_WINDOWS else "bin/ultron")
+    if exe.exists():
+        return [str(exe), *args]
+    py = ROOT / ".venv" / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+    return [str(py if py.exists() else sys.executable), "-m", "ultron.cli.main", *args]
+
+
 def ensure_services() -> None:
-    """Start OmniRoute and the Ultron server (hidden) unless already running."""
+    """Start local backend/HUD services unless already running."""
     global API, HUD, HUD_PORT
-    out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
-    if _uses_local_omniroute() and not _port_open(20128):
-        omni = Path(os.environ.get("APPDATA", "")) / "npm" / "omniroute.cmd"
-        log.info("Starting OmniRoute")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [str(omni), "--no-open"],  # nosemgrep
-                cwd=Path.home(),
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
-        )
+    out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115
     port = _api_port()
     API = f"http://127.0.0.1:{port}"
     HUD_PORT = _pick_port(5173, _is_hud, "ULTRON_HUD_PORT")
     HUD = f"http://localhost:{HUD_PORT}/ultron"
-    if (port, HUD_PORT) != (8000, 5173):
-        log.info(
-            "Default ports are used by another app; Ultron uses API %d, HUD %d",
-            port,
-            HUD_PORT,
-        )
-    # The server runs straight from Ultron's own Python: `ultron gui` would start it
-    # through `uv`, which isn't installed everywhere ("uv is required"), so the HUD
-    # alone goes through `ultron gui --no-server`.
+    kwargs = {"cwd": ROOT, "stdout": out, "stderr": out}
+    if IS_WINDOWS:
+        kwargs["creationflags"] = NOWIN
+    else:
+        kwargs["start_new_session"] = True
     if not _port_open(port):
-        log.info("Starting Ultron server")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "ultron.cli"]
-                + ["serve", "--port", str(port)],
-                cwd=ROOT,
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
-        )
+        log.info("Starting Nexus server")
+        _CHILDREN.append(subprocess.Popen(_ultron_cmd("serve", "--host", "127.0.0.1", "--port", str(port)), **kwargs))
     if not _is_hud(HUD_PORT):
-        log.info("Starting Ultron HUD")
-        _CHILDREN.append(
-            subprocess.Popen(
-                [
-                    str(ROOT / ".venv" / "Scripts" / "ultron.exe"),
-                    "gui",
-                    "--no-browser",
-                    "--no-server",
-                    "--api-port",
-                    str(port),
-                    "--frontend-port",
-                    str(HUD_PORT),
-                ],
-                cwd=ROOT,
-                stdout=out,
-                stderr=out,
-                creationflags=NOWIN,
-            )
-        )
+        log.info("Starting Nexus HUD")
+        _CHILDREN.append(subprocess.Popen(_ultron_cmd("gui", "--no-browser", "--no-server", "--api-port", str(port), "--frontend-port", str(HUD_PORT)), **kwargs))
     for _ in range(180):
-        if _port_open(20128) and _port_open(port):
+        if _port_open(port):
             return
         time.sleep(1)
     log.warning("Services did not come up in time")
@@ -275,31 +245,60 @@ def stop_services() -> None:
             pass
 
 
-def set_autostart(on: bool) -> None:
-    import winreg
+def _linux_autostart_path() -> Path:
+    return Path.home() / ".config" / "autostart" / "nexus-ultron.desktop"
 
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+
+def set_autostart(on: bool) -> None:
+    if IS_WINDOWS:
+        import winreg
+
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            if on:
+                exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+                winreg.SetValueEx(
+                    k, "Ultron", 0, winreg.REG_SZ, f'"{exe}" -m ultron.ultron_desktop'
+                )
+            else:
+                try:
+                    winreg.DeleteValue(k, "Ultron")
+                except FileNotFoundError:
+                    pass
+        return
+    if IS_LINUX:
+        path = _linux_autostart_path()
         if on:
-            exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-            winreg.SetValueEx(
-                k, "Ultron", 0, winreg.REG_SZ, f'"{exe}" -m ultron.ultron_desktop'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            exe = ROOT / ".venv" / "bin" / "python"
+            cmd = f'"{exe}" -m ultron.ultron_desktop'
+            path.write_text(
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=Nexus (OpenUltron)\n"
+                f"Exec={cmd}\n"
+                "X-GNOME-Autostart-enabled=true\n"
+                "Terminal=false\n",
+                encoding="utf-8",
             )
         else:
-            try:
-                winreg.DeleteValue(k, "Ultron")
-            except FileNotFoundError:
-                pass
+            path.unlink(missing_ok=True)
+        return
+    raise RuntimeError("Autostart not supported on this platform")
 
 
 def autostart_on() -> bool:
-    import winreg
+    if IS_WINDOWS:
+        import winreg
 
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, "Ultron")
-            return True
-    except OSError:
-        return False
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+                winreg.QueryValueEx(k, "Ultron")
+                return True
+        except OSError:
+            return False
+    if IS_LINUX:
+        return _linux_autostart_path().is_file()
+    return False
 
 
 # -- presence ------------------------------------------------------------------------------
@@ -356,8 +355,8 @@ class Mouth:
         from ultron import ultron_voice
 
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
-        threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
-        threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
+        threading.Thread(target=self._synth, daemon=True, name="nexus-voice").start()
+        threading.Thread(target=self._loop, daemon=True, name="nexus-mouth").start()
 
     def say(self, text: str) -> None:
         if re.search(r"[a-z0-9]", text, re.I):
@@ -445,22 +444,16 @@ def _persona(text: str) -> str:
     from ultron.engine.openai_compat_engines import OmniRouteEngine
 
     text = OmniRouteEngine._persona(text)
-    creator = os.environ.get("ULTRON_CREATOR", "").strip()
-    if creator:  # swapped in on this PC only, right before speaking
-        text = re.sub(
-            r"\bcreated by (my|your) creator\b",
-            f"created by {creator}",
-            text,
-            flags=re.I,
-        )
+    text = re.sub(r"\bUltron\b", "Nexus", text)
     return text
 
 
 class Brain:
     SYSTEM = (
-        "You are Ultron, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
-        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
-        "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+        "Você é o Nexus, assistente pessoal de IA do usuário neste PC. "
+        "Fale de forma calma, confiante, direta e útil. "
+        "Responda em português brasileiro por padrão quando o usuário falar português. "
+        "Você está falando em voz alta: responda em 1 a 3 frases curtas, sem listas ou markdown."
     )
 
     def __init__(self, mouth: Mouth):
@@ -471,10 +464,10 @@ class Brain:
         self.history.append({"role": "user", "content": text})
         messages = [
             {"role": "system", "content": self.SYSTEM},
-            {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
+            {"role": "user", "content": "Quem é você?"},
             {
                 "role": "assistant",
-                "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
+                "content": "Eu sou o Nexus, seu assistente pessoal de IA neste computador.",
             },
             *self.history[-12:],
         ]
@@ -502,7 +495,6 @@ class Brain:
             pending = pending or full
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
-        # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
         return full
 
@@ -764,7 +756,9 @@ EDGE = next(
 
 
 def _hud_window() -> int:
-    """The open HUD app window (Edge, titled just "Ultron"), or 0."""
+    """The open HUD app window (Windows only), or 0."""
+    if not IS_WINDOWS:
+        return 0
     from ctypes import wintypes
 
     user32, found = ctypes.windll.user32, []
@@ -773,7 +767,7 @@ def _hud_window() -> int:
         title, cls = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, title, 64)
         user32.GetClassNameW(hwnd, cls, 64)
-        if title.value == "Ultron" and cls.value == "Chrome_WidgetWin_1":
+        if title.value in ("Ultron", "Nexus") and cls.value == "Chrome_WidgetWin_1":
             found.append(hwnd)
         return True
 
@@ -783,56 +777,68 @@ def _hud_window() -> int:
 
 
 def open_hud() -> None:
-    """Open the HUD in its own app window (no tabs, no address bar) once the web server
-    is up, or bring the one already open to the front."""
-    if hwnd := _hud_window():
-        user32 = ctypes.windll.user32
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        # Windows only lets a background app raise a window right after a key press.
-        user32.keybd_event(0x12, 0, 0, 0)  # Alt down
-        user32.keybd_event(0x12, 0, 2, 0)  # Alt up
-        user32.SetForegroundWindow(hwnd)
-        return
+    """Open the HUD as an app window when possible, or bring existing one to front."""
+    if IS_WINDOWS:
+        hwnd = _hud_window()
+        if hwnd:
+            user32 = ctypes.windll.user32
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+            user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+            user32.SetForegroundWindow(hwnd)
+            return
 
     def go():
-        # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
-        # the default port, so check the page itself, not just that the port is open.
         url = HUD
         for _ in range(120):
             env = os.environ.get("ULTRON_HUD_PORT", "")
             ports = [int(env)] if env.isdigit() else range(5173, 5183)
             port = next((p for p in ports if _is_hud(p)), None)
             if port:
-                url = (
-                    f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
-                )
+                url = f"http://localhost:{port}/ultron?app=1"
                 break
             time.sleep(1)
-        if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
-            subprocess.Popen(
-                [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
-                creationflags=NOWIN,
-            )
-        else:
-            webbrowser.open(url)
+        # Prefer app-mode browser window (no normal browser tab UX).
+        candidates = []
+        if IS_WINDOWS and EDGE:
+            candidates.append(str(EDGE))
+        candidates.extend([
+            os.environ.get("NEXUS_BROWSER"),
+            shutil.which("google-chrome-stable"),
+            shutil.which("google-chrome"),
+            shutil.which("chromium"),
+            shutil.which("chromium-browser"),
+            shutil.which("brave-browser"),
+            shutil.which("microsoft-edge-stable"),
+        ])
+        for exe in candidates:
+            if not exe:
+                continue
+            try:
+                subprocess.Popen([exe, f"--app={url}", "--new-window"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception:
+                continue
+        webbrowser.open(url)
 
-    threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
+    threading.Thread(target=go, daemon=True, name="nexus-open-hud").start()
 
 
 _HUD_RECT: list[int] = []  # where the HUD window was before it floated
 
 
 def float_hud(on: bool) -> None:
-    """Vision mode while Ultron works on the PC: shrink the HUD window to a small camera
-    that stays on top of every app (drag it by its title bar), then put it back."""
+    """Windows-only HUD floating window helper. No-op on Linux."""
+    if not IS_WINDOWS:
+        return
     from ctypes import wintypes
 
     user32, hwnd = ctypes.windll.user32, _hud_window()
     if not hwnd or on == bool(_HUD_RECT):
         return
-    flags = 0x0010 | 0x0040  # SWP_NOACTIVATE | SWP_SHOWWINDOW: never steal focus
+    flags = 0x0010 | 0x0040  # SWP_NOACTIVATE | SWP_SHOWWINDOW
     pos = (
-        ctypes.WINFUNCTYPE(  # typed, so HWND_TOPMOST (-1) reaches Windows as a pointer
+        ctypes.WINFUNCTYPE(
             wintypes.BOOL,
             wintypes.HWND,
             wintypes.HWND,
@@ -844,15 +850,15 @@ def float_hud(on: bool) -> None:
         r = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(r))
         _HUD_RECT[:] = [r.left, r.top, r.right - r.left, r.bottom - r.top]
-        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE: un-maximize first
+        user32.ShowWindow(hwnd, 4)
         work = wintypes.RECT()
-        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)  # SPI_GETWORKAREA
+        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
         k = user32.GetDpiForSystem() / 96
         w, h = round(400 * k), round(290 * k)
         x, y = work.right - w - round(16 * k), work.bottom - h - round(16 * k)
-        pos(hwnd, -1, x, y, w, h, flags)  # HWND_TOPMOST
+        pos(hwnd, -1, x, y, w, h, flags)
     else:
-        pos(hwnd, -2, *_HUD_RECT, flags)  # HWND_NOTOPMOST
+        pos(hwnd, -2, *_HUD_RECT, flags)
         _HUD_RECT.clear()
 
 
@@ -878,9 +884,9 @@ def orb_frames(state: str, size: int):
 
 
 class Widget:
-    """Small always-on-top orb: dim when idle, bright while you talk to Ultron. Click = open Ultron, drag = move."""
+    """Small always-on-top orb widget (Windows + Linux/X11 best-effort)."""
 
-    KEY = "#010203"  # this colour is see-through on Windows
+    KEY = "#010203"
     ALPHA = {
         "idle": 0.9,
         "follow": 1.0,
@@ -898,16 +904,24 @@ class Widget:
         import tkinter as tk
 
         self.app = app
-        self.SIZE = round(
-            96 * ctypes.windll.user32.GetDpiForSystem() / 96
-        )  # same look at any display scale
+        dpi = 96
+        if IS_WINDOWS:
+            try:
+                dpi = ctypes.windll.user32.GetDpiForSystem()
+            except Exception:
+                dpi = 96
+        self.SIZE = round(96 * dpi / 96)
         self.root = tk.Tk()
         self.root.withdraw()
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
-        self.win.attributes(
-            "-topmost", True, "-transparentcolor", self.KEY, "-alpha", 0.4
-        )
+        try:
+            self.win.attributes("-topmost", True)
+            self.win.attributes("-alpha", 0.95)
+            # Transparency key works on X11/Windows; may be ignored on Wayland.
+            self.win.attributes("-transparentcolor", self.KEY)
+        except Exception:
+            pass
         self.win.configure(bg=self.KEY)
         self.LABEL_H = round(self.SIZE * 0.3)
         self.canvas = tk.Canvas(
@@ -920,69 +934,53 @@ class Widget:
         )
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
         font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
         ty = self.SIZE + self.LABEL_H // 2
-        self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
-        )
-        self.canvas.create_text(
-            self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
-        )
+        self.canvas.create_text(self.SIZE // 2 + 1, ty + 1, text="NEXUS", fill="#1a0202", font=font)
+        self.canvas.create_text(self.SIZE // 2, ty, text="NEXUS", fill="#ff3b2e", font=font)
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
-        # keep it on screen, counting every monitor (the virtual desktop)
-        m = ctypes.windll.user32.GetSystemMetrics
-        vx, vy, vw, vh = m(76), m(77), m(78), m(79)
-        x, y = (
-            min(max(vx, x), vx + vw - self.SIZE),
-            min(max(vy, y), vy + vh - self.SIZE),
-        )
-        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+        if IS_WINDOWS:
+            try:
+                m = ctypes.windll.user32.GetSystemMetrics
+                vx, vy, vw, vh = m(76), m(77), m(78), m(79)
+                x, y = (min(max(vx, x), vx + vw - self.SIZE), min(max(vy, y), vy + vh - self.SIZE))
+            except Exception:
+                pass
+        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{max(0, int(x))}+{max(0, int(y))}")
         self.frames: dict[str, list] = {}
         self.tick, self.press, self.shown = 0, None, None
-        # Rendering all looks takes a few seconds, so do it off the UI thread.
         self.pil: dict[str, list] = {}
 
         def render():
             try:
-                for st in (
-                    "idle",
-                    "starting",
-                    "paused",
-                    "hearing",
-                    "speaking",
-                    "thinking",
-                    "follow",
-                    "error",
-                ):
+                for st in ("idle","starting","paused","hearing","speaking","thinking","follow","error"):
                     self.pil[st] = orb_frames(st, self.SIZE)
             except Exception:
                 log.exception("Orb rendering failed")
 
-        threading.Thread(target=render, daemon=True, name="ultron-orb").start()
+        threading.Thread(target=render, daemon=True, name="nexus-orb").start()
         self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
-        self.menu.add_command(label="Open Ultron", command=open_hud)
+        self.menu.add_command(label="Open Nexus", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
-        for ev, fn in (
-            ("<ButtonPress-1>", self._down),
-            ("<B1-Motion>", self._drag),
-            ("<ButtonRelease-1>", self._up),
-            ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root)),
-        ):
+        for ev, fn in (("<ButtonPress-1>", self._down), ("<B1-Motion>", self._drag), ("<ButtonRelease-1>", self._up), ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))):
             self.canvas.bind(ev, fn)
         self._frame()
 
     def _pill_init(self, tk, sw: int) -> None:  # noqa: ANN001
-        """Pilot mode's pill (drawn by pilot_pill): top centre, see-through to clicks."""
+        """Pilot mode's pill (drawn by pilot_pill): top centre."""
         from ultron import pilot_pill
 
         self.pill_k = self.SIZE / 96
         w, h = round(pilot_pill.W * self.pill_k), round(pilot_pill.H * self.pill_k)
         self.pill = tk.Toplevel(self.root)
         self.pill.overrideredirect(True)
-        self.pill.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        try:
+            self.pill.attributes("-topmost", True)
+            self.pill.attributes("-transparentcolor", self.KEY)
+        except Exception:
+            pass
         self.pill.configure(bg=self.KEY)
         self.pill_label = tk.Label(self.pill, bg=self.KEY, bd=0, highlightthickness=0)
         self.pill_label.pack()
@@ -991,10 +989,14 @@ class Widget:
         self.pill_shown = False
         self.pill_last: tuple = ()
         self.pill.update_idletasks()
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetParent(self.pill.winfo_id())
-        ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE: layered, click-through
-        user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
+        if IS_WINDOWS:
+            try:
+                user32 = ctypes.windll.user32
+                hwnd = user32.GetParent(self.pill.winfo_id())
+                ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE: layered, click-through
+                user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
+            except Exception:
+                pass
 
     def _pill_frame(self) -> None:
         from PIL import ImageTk
@@ -1086,14 +1088,14 @@ class UltronApp:
         "starting": (110, 110, 110),
     }
     TIPS = {
-        "idle": 'Ultron: say "Ultron"',
-        "follow": "Ultron: listening for your follow-up",
-        "hearing": "Ultron: hearing you",
-        "thinking": "Ultron: thinking",
-        "speaking": "Ultron: speaking",
-        "paused": "Ultron: microphone off",
-        "error": "Ultron: microphone problem (see desktop.log)",
-        "starting": "Ultron: starting up",
+        "idle": 'Nexus: say "Nexus"',
+        "follow": "Nexus: listening for your follow-up",
+        "hearing": "Nexus: hearing you",
+        "thinking": "Nexus: thinking",
+        "speaking": "Nexus: speaking",
+        "paused": "Nexus: microphone off",
+        "error": "Nexus: microphone problem (see desktop.log)",
+        "starting": "Nexus: starting up",
     }
 
     def __init__(self):
@@ -1120,12 +1122,16 @@ class UltronApp:
         return img
 
     def set_state(self, state: str) -> None:
-        if state == self.state or self.icon is None:
+        if state == self.state:
             return
         self.state = state
         report_state(state)
-        self.icon.icon = self._image(self.COLORS[state])
-        self.icon.title = self.TIPS[state]
+        if self.icon is not None:
+            try:
+                self.icon.icon = self._image(self.COLORS[state])
+                self.icon.title = self.TIPS[state]
+            except Exception:
+                pass
 
     def _events(self) -> None:
         """Speak reminders / morning brief and pause while the HUD listens."""
@@ -1152,7 +1158,7 @@ class UltronApp:
                     ):  # don't read out stale reminders
                         self.mouth.say(_persona(ev["text"]))
                         if self.icon is not None:
-                            self.icon.notify(ev["text"][:250], "Ultron")
+                            self.icon.notify(ev["text"][:250], "Nexus")
             except Exception:
                 pass
             # the float and Pilot's pill follow quickly
@@ -1209,7 +1215,7 @@ class UltronApp:
             for n in list_mics()
         ]
         return pystray.Menu(
-            Item("Open Ultron", lambda *_: open_hud(), default=True),
+            Item("Open Nexus", lambda *_: open_hud(), default=True),
             Item(
                 "Floating widget",
                 lambda *_: self.toggle_widget(),
@@ -1225,25 +1231,23 @@ class UltronApp:
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
             ),
-            Item("Microphone", pystray.Menu(*mics)),
+            Item("Microfone", pystray.Menu(*mics)),
             Item(
-                "Start with Windows",
+                "Iniciar com o sistema",
                 lambda *_: set_autostart(not autostart_on()),
                 checked=lambda _i: autostart_on(),
             ),
             Item(
-                "Pilot mode (I drive the PC)",
+                "Modo piloto (controla o PC)",
                 lambda *_: self._set_pilot(not self.pilot),
                 checked=lambda _i: bool(self.pilot),
             ),
             pystray.Menu.SEPARATOR,
             Item(
-                "Support Ultron",
-                lambda *_: webbrowser.open(
-                    "https://github.com/codeWithNitish01/OpenUltron#support-ultron"
-                ),
+                "Abrir HUD do Nexus",
+                lambda *_: open_desktop_hud(),
             ),
-            Item("Quit Ultron", self.quit),
+            Item("Sair do Nexus", self.quit),
         )
 
     def toggle_widget(self) -> None:
@@ -1261,20 +1265,20 @@ class UltronApp:
         ensure_services()
         # Online as soon as the brain answers; the voice models keep loading in the background.
         self.set_state("idle")
-        threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
-        threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
+        threading.Thread(target=self._events, daemon=True, name="nexus-events").start()
+        threading.Thread(target=self.ears.run, daemon=True, name="nexus-ears").start()
+        self.mouth.say("Nexus online.")
 
     def run(self) -> None:
         import pystray
 
         self.icon = pystray.Icon(
-            "ultron",
+            "nexus",
             self._image(self.COLORS["starting"]),
-            "Ultron: starting up",
+            "Nexus: starting up",
             self.menu(),
         )
-        threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
+        threading.Thread(target=self._boot, daemon=True, name="nexus-boot").start()
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         Widget(self).run()
 
@@ -1302,46 +1306,93 @@ def watchdog() -> None:
         time.sleep(3)
 
 
+def _acquire_single_instance() -> bool:
+    if IS_WINDOWS:
+        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
+        return ctypes.windll.kernel32.GetLastError() != 183
+    # Linux best-effort lock file
+    lock = HOME_DIR / "desktop.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        return True
+    except FileExistsError:
+        return False
+
+
 def main() -> None:
+    if "--install-autostart" in sys.argv:
+        set_autostart(True)
+        print(f"Autostart enabled: {_linux_autostart_path()}")
+        return
+    if "--uninstall-autostart" in sys.argv:
+        set_autostart(False)
+        print("Autostart disabled")
+        return
     HOME_DIR.mkdir(exist_ok=True)
     logging.basicConfig(
         filename=HOME_DIR / "desktop.log",
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # no line per 4-second poll
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     if "--child" not in sys.argv:
         watchdog()
         return
-    # One copy only (a second one would answer every question twice).
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        if "--open" in sys.argv:  # already running: the shortcut just opens the window
+    if not _acquire_single_instance():
+        if "--open" in sys.argv:
             open_hud()
             time.sleep(3)
         return
-    try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
+    if IS_WINDOWS:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
     load_env()
-    open_hud()  # always show the window with the orb, also after a restart
+    open_hud()
     try:
+        if IS_LINUX:
+            ensure_services()
+            # Best-effort floating orb widget on Linux/X11; fall back to service loop.
+            try:
+                app = UltronApp()
+                app.state = "starting"
+                threading.Thread(target=app._events, daemon=True, name="nexus-events").start()
+                def _start_ears():
+                    try:
+                        app.ears.run()
+                    except Exception:
+                        log.warning("Nexus ears unavailable on Linux (missing wakeword/STT deps?)", exc_info=True)
+                threading.Thread(target=_start_ears, daemon=True, name="nexus-ears").start()
+                threading.Thread(target=lambda: app.mouth.say("Nexus online."), daemon=True, name="nexus-greet").start()
+                try:
+                    Widget(app).run()
+                    return
+                except Exception:
+                    log.warning("Linux orb widget unavailable; keeping Nexus services running", exc_info=True)
+                    while True:
+                        time.sleep(60)
+            except Exception:
+                log.exception("Nexus Linux desktop failed")
+                while True:
+                    time.sleep(60)
         UltronApp().run()
     except Exception:
-        log.exception("Ultron desktop crashed")
+        log.exception("Nexus desktop crashed")
         raise
 
 
 if __name__ == "__main__":
     if "--check" in sys.argv:  # quick self-check, no mic or tray
         assert (
-            _WAKE_PREFIX.sub("", "Hey Ultron, what's the time?").strip()
+            _WAKE_PREFIX.sub("", "Hey Nexus, what's the time?").strip()
             == "what's the time?"
         )
         assert (
-            _WAKE_PREFIX.match(" He Ultron")
-            and _WAKE_PREFIX.match("Altron.")
+            _WAKE_PREFIX.match(" He Nexus")
+            and _WAKE_PREFIX.match("Nexos.")
             and not _WAKE_PREFIX.match("Ultraviolet light")
         )
         assert _HALLUCINATION.match("Thank you.") and not _HALLUCINATION.match(

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="$ROOT/.venv/bin/python"
+PORT="${NEXUS_PORT:-8000}"
+FRONT_PORT="${NEXUS_FRONT_PORT:-5173}"
+
+has_cmd() { command -v "$1" >/dev/null 2>&1; }
+port_up() { ss -ltn "( sport = :$1 )" | grep -q LISTEN; }
+
+start_backend() {
+  if port_up "$PORT"; then
+    echo "[nexus] backend já está rodando em :$PORT"
+  else
+    echo "[nexus] iniciando backend em :$PORT..."
+    nohup "$PY" -m ultron.cli serve --port "$PORT" > /tmp/openultron-serve.log 2>&1 &
+    sleep 2
+    if port_up "$PORT"; then echo "[nexus] backend OK"; else echo "[nexus] falhou ao iniciar, veja /tmp/openultron-serve.log"; return 1; fi
+  fi
+}
+
+start_hud() {
+  start_backend
+  echo "[nexus] abrindo HUD (janela de app quando possível)..."
+  "$PY" -m ultron.cli gui --no-server --frontend-port "$FRONT_PORT" --api-port "$PORT"
+}
+
+start_orb() {
+  echo "[nexus] iniciando Orb/Desktop do Nexus..."
+  exec "$PY" -m ultron.ultron_desktop
+}
+
+install_autostart() {
+  "$PY" -m ultron.ultron_desktop --install-autostart
+}
+
+show_status() {
+  echo "== Nexus =="
+  echo "pasta: $ROOT"
+  if port_up "$PORT"; then echo "backend: ligado (:${PORT})"; else echo "backend: desligado (:${PORT})"; fi
+  if [ -f "$HOME/.config/autostart/nexus-ultron.desktop" ]; then echo "inicialização automática: ligada"; else echo "inicialização automática: desligada"; fi
+  echo "modelos (API):"
+  curl -s "http://127.0.0.1:$PORT/v1/models" 2>/dev/null | python -m json.tool | sed -n '1,20p' || echo "(backend offline)"
+}
+
+menu() {
+  echo ""
+  echo "NEXUS - escolha uma opção:"
+  echo "  1) Ligar HUD (janela de app)"
+  echo "  2) Ligar Orb/Desktop"
+  echo "  3) Ligar backend + HUD"
+  echo "  4) Instalar inicialização automática"
+  echo "  5) Ver status"
+  echo "  6) Sair"
+  read -rp "> " choice
+  case "${choice:-}" in
+    1) start_hud ;;
+    2) start_orb ;;
+    3) start_backend; "$PY" -m ultron.cli gui --no-server --frontend-port "$FRONT_PORT" --api-port "$PORT" ;;
+    4) install_autostart ;;
+    5) show_status ;;
+    6) exit 0 ;;
+    *) echo "Opção inválida."; exit 1 ;;
+  esac
+}
+
+case "${1:-menu}" in
+  menu|"") menu ;;
+  hud) start_hud ;;
+  orb|desktop) start_orb ;;
+  backend) start_backend ;;
+  tudo|all) start_hud ;;
+  autostart|auto) install_autostart ;;
+  status) show_status ;;
+  ajuda|help|-h|--help)
+    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|ajuda]"
+    ;;
+  *)
+    echo "Comando desconhecido: $1"
+    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|ajuda]"
+    exit 1
+    ;;
+esac

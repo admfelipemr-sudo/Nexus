@@ -18,8 +18,7 @@ import {
 } from 'lucide-react';
 import { isTauri, checkHealth } from '../lib/api';
 
-const GITHUB_BASE =
-  'https://github.com/codeWithNitish01/OpenUltron/releases/latest/download';
+const GITHUB_BASE = '';
 
 interface Platform {
   id: string;
@@ -362,7 +361,7 @@ function SelfHostedView() {
           <div className="flex items-center justify-center gap-2 mb-1">
             <Monitor size={18} style={{ color: 'var(--color-text-secondary)' }} />
             <h2 className="text-base font-semibold" style={{ color: 'var(--color-text)' }}>
-              Desktop App
+              App desktop
             </h2>
           </div>
           <p className="text-xs mb-6" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -402,20 +401,20 @@ function SelfHostedView() {
 
       {/* CLI + Browser sections */}
       <div className="flex flex-col gap-3 mb-10">
-        <Section icon={Terminal} title="Command Line (macOS / Linux)" defaultOpen>
+        <Section icon={Terminal} title="Linha de comando (Linux/macOS)" defaultOpen>
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Clone and install (Python 3.10+ required):
+            Instale/prepare (Python 3.10+):
           </p>
           <CodeBlock code={"git clone https://github.com/codeWithNitish01/OpenUltron.git\ncd OpenUltron\nuv sync"} />
           <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Then get started:
+            Depois execute:
           </p>
           <CodeBlock code={"ultron init\nultron doctor\nultron chat"} />
         </Section>
 
-        <Section icon={Globe} title="Browser App (Self-Hosted)">
+        <Section icon={Globe} title="App no navegador (local)">
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Launch the API server to get the full UI in your browser:
+            Inicie o servidor local para abrir a interface no navegador:
           </p>
           <CodeBlock code={"git clone https://github.com/codeWithNitish01/OpenUltron.git\ncd OpenUltron\nuv sync --extra desktop\nultron serve --port 8000"} />
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -449,7 +448,7 @@ function SelfHostedView() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
           <div>
-            <div className="font-medium mb-0.5" style={{ color: 'var(--color-text)' }}>Desktop App</div>
+            <div className="font-medium mb-0.5" style={{ color: 'var(--color-text)' }}>App desktop</div>
             No prerequisites &mdash; everything is bundled
           </div>
           <div>

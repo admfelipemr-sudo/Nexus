@@ -252,9 +252,9 @@ export function MemoryStatusRow({
         ? 'Memory is not configured'
         : `${stats?.backend} backend — ${stats?.entries} entries`;
   const label = status.kind === 'loading'
-    ? 'Checking...'
+    ? 'Verificando...'
     : stats?.backend === 'none'
-      ? 'Not configured'
+      ? 'Não configurado'
       : stats
         ? `${stats.entries} entries`
         : 'Unavailable';
@@ -306,7 +306,7 @@ export function SettingsPage() {
   const conversations = useAppStore((s) => s.conversations);
   const serverInfo = useAppStore((s) => s.serverInfo);
   const [healthy, setHealthy] = useState<boolean | null>(null);
-  const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
+  const [speechBackendDisponível, setSpeechBackendDisponível] = useState<boolean | null>(null);
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -409,8 +409,8 @@ export function SettingsPage() {
   useEffect(() => {
     checkHealth().then(setHealthy);
     fetchSpeechHealth()
-      .then((h) => setSpeechBackendAvailable(h.available))
-      .catch(() => setSpeechBackendAvailable(false));
+      .then((h) => setSpeechBackendDisponível(h.available))
+      .catch(() => setSpeechBackendDisponível(false));
     fetchTtsHealth()
       .then((h) => setTtsBackend(h))
       .catch(() => setTtsBackend({ available: false }));
@@ -581,7 +581,7 @@ export function SettingsPage() {
                   style={{ background: healthy === true ? 'var(--color-success)' : healthy === false ? 'var(--color-error)' : 'var(--color-text-tertiary)' }}
                 />
                 <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {healthy === true ? 'Connected' : healthy === false ? 'Disconnected' : 'Checking...'}
+                  {healthy === true ? 'Connected' : healthy === false ? 'Disconnected' : 'Verificando...'}
                 </span>
               </div>
             </SettingRow>
@@ -901,9 +901,9 @@ export function SettingsPage() {
                   }}
                 />
                 <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {ttsBackend === null ? 'Checking...'
+                  {ttsBackend === null ? 'Verificando...'
                     : ttsBackend.available ? `${ttsBackend.backend}${ttsBackend.voice_id ? ` / ${ttsBackend.voice_id}` : ''}`
-                    : 'Not configured'}
+                    : 'Não configurado'}
                 </span>
               </div>
             </SettingRow>
@@ -912,22 +912,21 @@ export function SettingsPage() {
                 <span
                   className="w-2 h-2 rounded-full"
                   style={{
-                    background: speechBackendAvailable === true ? 'var(--color-success)'
-                      : speechBackendAvailable === false ? 'var(--color-text-tertiary)'
+                    background: speechBackendDisponível === true ? 'var(--color-success)'
+                      : speechBackendDisponível === false ? 'var(--color-text-tertiary)'
                       : 'var(--color-text-tertiary)',
                   }}
                 />
                 <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {speechBackendAvailable === null ? 'Checking...'
-                    : speechBackendAvailable ? 'Available'
-                    : 'Not configured'}
+                  {speechBackendDisponível === null ? 'Verificando...'
+                    : speechBackendDisponível ? 'Disponível'
+                    : 'Não configurado'}
                 </span>
               </div>
             </SettingRow>
-            {!speechBackendAvailable && speechBackendAvailable !== null && (
+            {!speechBackendDisponível && speechBackendDisponível !== null && (
               <div className="text-xs mt-2 px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-                Set up a speech backend to use voice input.
-                See the <a href="https://codeWithNitish01.github.io/OpenUltron/user-guide/tools/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>documentation</a> for details.
+                Configure um backend de voz para usar entrada por microfone.
               </div>
             )}
           </Section>
@@ -998,7 +997,7 @@ export function SettingsPage() {
                 disabled={updateCheckState === 'checking'}
               >
                 <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
-                {updateCheckState === 'checking' && 'Checking...'}
+                {updateCheckState === 'checking' && 'Verificando...'}
                 {updateCheckState === 'available' && 'Update available — see banner above'}
                 {updateCheckState === 'latest' && 'Already up to date'}
                 {updateCheckState === 'idle' && 'Check now'}
@@ -1013,26 +1012,8 @@ export function SettingsPage() {
                 <span className="font-semibold" style={{ color: 'var(--color-text)' }}>Ultron</span> — Programming abstractions for on-device AI.
               </p>
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                Part of Intelligence Per Watt, a research initiative at Stanford SAIL.
+                Nexus local rodando neste computador.
               </p>
-              <div className="flex gap-3 mt-3 text-xs">
-                <a
-                  href="https://openjarvis.stanford.edu/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Project site
-                </a>
-                <a
-                  href="https://codeWithNitish01.github.io/OpenUltron/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Documentation
-                </a>
-              </div>
             </div>
           </Section>
         </div>

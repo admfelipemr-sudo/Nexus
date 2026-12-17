@@ -41,6 +41,30 @@ _API_POLL_SECONDS = 5.0
 _API_FAILURES_BEFORE_DOWN = 3
 
 
+
+def _open_ui(url: str) -> None:
+    """Open Nexus UI as an app window when possible (not a normal browser tab)."""
+    # Prefer Chrome/Chromium app mode for a hub-like window.
+    candidates = [
+        os.environ.get("NEXUS_BROWSER"),
+        shutil.which("google-chrome-stable"),
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
+        shutil.which("brave-browser"),
+        shutil.which("microsoft-edge-stable"),
+    ]
+    for exe in candidates:
+        if not exe:
+            continue
+        try:
+            subprocess.Popen([exe, f"--app={url}", "--new-window"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except Exception:
+            continue
+    # Fallback: default browser.
+    webbrowser.open(url)
+
 def _frontend_dir() -> Path | None:
     """Find the source checkout's frontend directory."""
     configured = os.environ.get("OPENJARVIS_FRONTEND_DIR")
@@ -577,10 +601,10 @@ def gui(frontend_port: int, api_port: int, no_server: bool, no_browser: bool) ->
                 "The graphical frontend did not start on the requested port."
             )
         owner.refresh()
-        url = f"http://127.0.0.1:{frontend_port}"
-        console.print(f"[green]Ultron graphical mode is ready:[/green] {url}")
+        url = f"http://127.0.0.1:{frontend_port}/ultron"
+        console.print(f"[green]Nexus graphical mode is ready:[/green] {url}")
         if not no_browser:
-            webbrowser.open(url)
+            _open_ui(url)
 
         watch_api = _api_healthy(api_port)
         failures = 0

@@ -14,14 +14,29 @@ Password fields (flagged by Windows itself) are never typed into.
 from __future__ import annotations
 
 import ctypes
-import ctypes.wintypes as w
 import functools
 import math
+import os
 import re
+import shutil
+import subprocess
+import sys
 import time
 from typing import Any, NamedTuple
 
 import psutil
+
+IS_WINDOWS = sys.platform == "win32"
+IS_LINUX = sys.platform.startswith("linux")
+
+if IS_WINDOWS:
+    import ctypes.wintypes as w
+    _user32 = ctypes.windll.user32
+    _kernel32 = ctypes.windll.kernel32
+else:
+    w = None  # type: ignore
+    _user32 = None  # type: ignore
+    _kernel32 = None  # type: ignore
 
 TOOLS = [
     {
@@ -161,20 +176,16 @@ _VK = {
 }
 _VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
 
-_user32 = ctypes.windll.user32
-_kernel32 = ctypes.windll.kernel32
-
+# _user32/_kernel32 initialized at import (Windows only)
 
 # -- real input --------------------------------------------------------------------
 
 
 def focus(hwnd: int) -> bool:
-    """Bring a window to the foreground reliably.
-
-    Windows only lets the app that owns the foreground take focus. Attaching
-    our thread's input to the foreground thread for a moment makes us part of
-    that owner, so SetForegroundWindow is honoured (no Alt-key trick needed).
-    """
+    """Bring a window to the foreground reliably."""
+    if not IS_WINDOWS:
+        # Linux/Hyprland best-effort: hwnd is unused; callers should use app-specific focus.
+        return False
     if _user32.IsIconic(hwnd):
         _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     fg = _user32.GetForegroundWindow()
@@ -204,18 +215,37 @@ def focus(hwnd: int) -> bool:
 def press(combo: str) -> None:
     """Press e.g. 'f12', 'ctrl+shift+i' with real key events."""
     keys = [k.strip().lower() for k in combo.split("+") if k.strip()]
-    vks = []
-    for k in keys:
-        if k in _VK:
-            vks.append(_VK[k])
-        elif len(k) == 1 and k.isalnum():
-            vks.append(ord(k.upper()))
-        else:
-            raise ValueError(f"Unknown key: {k}")
-    for vk in vks:
-        _user32.keybd_event(vk, 0, 0, 0)
-    for vk in reversed(vks):
-        _user32.keybd_event(vk, 0, 2, 0)
+    if IS_WINDOWS:
+        vks = []
+        for k in keys:
+            if k in _VK:
+                vks.append(_VK[k])
+            elif len(k) == 1 and k.isalnum():
+                vks.append(ord(k.upper()))
+            else:
+                raise ValueError(f"Unknown key: {k}")
+        for vk in vks:
+            _user32.keybd_event(vk, 0, 0, 0)
+        for vk in reversed(vks):
+            _user32.keybd_event(vk, 0, 2, 0)
+        return
+    if IS_LINUX:
+        key_name = next((k for k in keys if k not in MODS), "")
+        keymap = {"enter":"Return","tab":"Tab","esc":"Escape","escape":"Escape","backspace":"BackSpace","delete":"Delete","space":"space","pagedown":"Page_Down","pageup":"Page_Up","up":"Up","down":"Down","left":"Left","right":"Right","home":"Home","end":"End"}
+        k = keymap.get(key_name, key_name.upper() if len(key_name)==1 else key_name)
+        args = []
+        for mod in ("ctrl","alt","shift"):
+            if mod in keys: args += ["-M", mod]
+        if "win" in keys or "super" in keys or "meta" in keys: args += ["-M", "logo"]
+        if shutil.which("wtype"):
+            subprocess.run(["wtype", *args, "-k", k], check=False)
+            return
+        if shutil.which("ydotool"):
+            # Limited fallback; exact combo mapping depends on ydotool setup.
+            subprocess.run(["ydotool", "key", k], check=False)
+            return
+        raise RuntimeError("Linux key press needs wtype or ydotool. Install wtype for Hyprland/Wayland.")
+    raise RuntimeError("Desktop key press not supported on this platform.")
 
 
 GLIDE = (
@@ -251,6 +281,9 @@ def aim(el: Any) -> None:
 
 def _glide(x: int, y: int) -> None:
     """Fly the pointer and Pilot's cursor to (x, y) on a short arc: 250-450 ms."""
+    if not IS_WINDOWS:
+        CURSOR.update(x=x, y=y)
+        return
     from ultron.cursor_render import flight
 
     pt = (ctypes.c_long * 2)()
@@ -268,53 +301,121 @@ def _glide(x: int, y: int) -> None:
 
 def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> None:
     """Move the real mouse to screen point (x, y) and click."""
-    down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
-    if GLIDE:
-        _glide(int(x), int(y))
-        CURSOR.update(x=x, y=y, state="click", click_t=time.time())
-    _user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.05)
-    for _ in range(2 if double else 1):
-        _user32.mouse_event(down, 0, 0, 0, 0)
-        _user32.mouse_event(up, 0, 0, 0, 0)
+    if IS_WINDOWS:
+        down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
+        if GLIDE:
+            _glide(int(x), int(y))
+            CURSOR.update(x=x, y=y, state="click", click_t=time.time())
+        _user32.SetCursorPos(int(x), int(y))
         time.sleep(0.05)
+        for _ in range(2 if double else 1):
+            _user32.mouse_event(down, 0, 0, 0, 0)
+            _user32.mouse_event(up, 0, 0, 0, 0)
+            time.sleep(0.05)
+        return
+    if IS_LINUX:
+        # Hyprland userspace mouse move+click
+        if shutil.which("hyprctl"):
+            try:
+                subprocess.run(["hyprctl", "dispatch", "movecursor", str(int(x)), str(int(y))], check=False, timeout=2)
+                # no universal click dispatcher across setups; try ydotool click if present
+            except Exception:
+                pass
+        if shutil.which("ydotool"):
+            # ydotool click syntax varies by version; try common left-click code then fallback.
+            cmd = ["ydotool", "mousemove", "-a", "-x", str(int(x)), "-y", str(int(y))]
+            subprocess.run(cmd, check=False, timeout=2)
+            if right:
+                subprocess.run(["ydotool", "click", "0xC1"], check=False, timeout=2)
+            else:
+                subprocess.run(["ydotool", "click", "0xC0"], check=False, timeout=2)
+                if double:
+                    subprocess.run(["ydotool", "click", "0xC0"], check=False, timeout=2)
+            return
+        if shutil.which("wlrctl"):
+            subprocess.run(["wlrctl", "pointer", "move", str(int(x)), str(int(y))], check=False, timeout=2)
+            subprocess.run(["wlrctl", "pointer", "click", "right" if right else "left"], check=False, timeout=2)
+            return
+        raise RuntimeError("Linux click unavailable: install ydotool (recommended on Wayland) or wlrctl; cursor was moved when possible.")
+    raise RuntimeError("Desktop click not supported on this platform.")
 
 
 def type_text(text: str) -> None:
-    """Type any Unicode text with real key events (no clipboard involved)."""
+    """Type text using platform input tools."""
+    if IS_WINDOWS:
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", w.WORD),
+                ("wScan", w.WORD),
+                ("dwFlags", w.DWORD),
+                ("time", w.DWORD),
+                ("dwExtraInfo", ctypes.POINTER(w.ULONG)),
+            ]
 
-    class KEYBDINPUT(ctypes.Structure):
-        _fields_ = [
-            ("wVk", w.WORD),
-            ("wScan", w.WORD),
-            ("dwFlags", w.DWORD),
-            ("time", w.DWORD),
-            ("dwExtraInfo", ctypes.POINTER(w.ULONG)),
-        ]
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
 
-    class _U(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", w.DWORD), ("u", _U)]
 
-    class INPUT(ctypes.Structure):
-        _fields_ = [("type", w.DWORD), ("u", _U)]
-
-    for ch in text:
-        if GLIDE:  # Pilot's chip shows the text as it goes in
-            CURSOR.update(state="typing", typed=CURSOR["typed"] + ch)
-        if ch == "\n":
-            press("enter")
-            continue
-        for flags in (0x0004, 0x0004 | 0x0002):  # KEYEVENTF_UNICODE (+ KEYUP)
-            inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, ord(ch), flags, 0, None)))
-            _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        time.sleep(0.005)
+        for ch in text:
+            if GLIDE:
+                CURSOR.update(state="typing", typed=CURSOR["typed"] + ch)
+            if ch == "\n":
+                press("enter")
+                continue
+            for flags in (0x0004, 0x0004 | 0x0002):
+                inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, ord(ch), flags, 0, None)))
+                _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            time.sleep(0.005)
+        return
+    if IS_LINUX:
+        if shutil.which("wtype"):
+            subprocess.run(["wtype", "--", text], check=False)
+            return
+        if shutil.which("ydotool"):
+            subprocess.run(["ydotool", "type", "--", text], check=False)
+            return
+        if shutil.which("wl-copy") and shutil.which("wtype"):
+            # fallback paste not implemented; copy only
+            subprocess.run(["wl-copy", "--", text], check=False)
+            raise RuntimeError("Typed via clipboard fallback not implemented; install wtype/ydotool.")
+        raise RuntimeError("Linux typing needs wtype or ydotool (not installed).")
+    raise RuntimeError("Desktop typing not supported on this platform.")
 
 
 # -- UI Automation -----------------------------------------------------------------
 
 
+class _SimpleWin:
+    def __init__(self, name: str, handle: int = 0):
+        self.Name = name
+        self.NativeWindowHandle = handle
+
+
+def _linux_window(app: str):
+    want = (app or "").lower().strip()
+    if shutil.which("hyprctl"):
+        try:
+            clients = json.loads(subprocess.check_output(["hyprctl", "clients", "-j"], text=True, timeout=2))
+            if want and want not in {"active", "current", "this"}:
+                for c in clients:
+                    blob = f"{c.get('class','')} {c.get('title','')} {c.get('initialClass','')}".lower()
+                    if want in blob:
+                        return _SimpleWin(c.get("title") or c.get("class") or want, abs(int(c.get("address","0"), 16)) if str(c.get("address","0")).startswith("0x") else 0)
+                return None
+            active = json.loads(subprocess.check_output(["hyprctl", "activewindow", "-j"], text=True, timeout=2))
+            title = active.get("title") or active.get("class") or "Active window"
+            return _SimpleWin(title, 0)
+        except Exception:
+            pass
+    return _SimpleWin(app or "Active window", 0)
+
+
 def _window(app: str) -> Any:
-    """Top-level window for *app* (process or title match), or the active one."""
+    """Top-level window for *app* (process/title match), or active one."""
+    if not IS_WINDOWS:
+        return _linux_window(app)
     import uiautomation as auto
 
     want = (app or "").lower().strip().removesuffix(".exe")
@@ -812,7 +913,72 @@ def _find(win: Any, name: str) -> _El | None:
 # -- tools -------------------------------------------------------------------------
 
 
+def _linux_active_window_name() -> str:
+    if shutil.which("hyprctl"):
+        try:
+            active = json.loads(subprocess.check_output(["hyprctl", "activewindow", "-j"], text=True, timeout=2))
+            return active.get("title") or active.get("class") or "Active window"
+        except Exception:
+            pass
+    return "Active window"
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
+    # Linux/Wayland fallback: no UIAutomation tree. Provide safe best-effort actions.
+    if not IS_WINDOWS:
+        app = str(args.get("app", "") or "")
+        if name in ("desktop_press", "desktop_keys"):
+            combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
+            if not combo:
+                return "No keys given."
+            if _RISKY_KEYS.search(combo):
+                return {"confirm": f"I'm about to press {combo} in {app or 'the active window'}. Say yes to press it, or cancel.", "action": "keys", "args": {"keys": combo, "app": app}}
+            return execute("keys", {"keys": combo, "app": app})
+        if name == "desktop_elements":
+            win = _linux_active_window_name()
+            windows = []
+            if shutil.which("hyprctl"):
+                try:
+                    clients = json.loads(subprocess.check_output(["hyprctl", "clients", "-j"], text=True, timeout=2))
+                    for c in clients[:20]:
+                        title = (c.get("title") or "").strip()
+                        cls = (c.get("class") or "").strip()
+                        if title or cls:
+                            windows.append(f"{cls}: {title}"[:120])
+                except Exception:
+                    pass
+            page = {"window": win, "elements": [], "note": "Linux/Hyprland fallback: UI control tree unavailable (no Windows UIAutomation). I can use desktop_press/desktop_type and app/website tools; named element clicking needs a Linux accessibility backend."}
+            if windows:
+                page["windows"] = windows
+            return {"page": page}
+        if name == "desktop_click":
+            target = str(args.get("name", "") or "").strip()
+            at = args.get("at")
+            if isinstance(at, (list, tuple)) and len(at) == 2:
+                try:
+                    click_at(int(at[0]), int(at[1]), double=bool(args.get("double")), right=bool(args.get("right")))
+                    return f"Clicked at {at[0]},{at[1]} in {app or _linux_active_window_name()}."
+                except Exception as e:
+                    return f"Linux fallback could not click coordinates ({e}). Install ydotool/wlrctl."
+            if args.get("id") is not None:
+                return "Linux fallback: numbered UI elements are unavailable (no UI tree). Use desktop_press/desktop_type or ask to open/focus an app/website."
+            if target and _RISKY.search(target):
+                return {"confirm": f"I'm about to click “{target}”. That may do something risky. Say yes to continue, or cancel.", "action": "click", "args": {"name": target, "app": app}}
+            return "Linux fallback: clicking named UI controls is unavailable without a Linux accessibility/UI tree. I can press keys, type text, open apps/websites, or click coordinates if given."
+        if name == "desktop_point":
+            return "Linux fallback: visual point/click is not wired for Hyprland+Wayland yet. I can open apps/sites, press keys, type text, and run commands; for full Pilot element targeting we need a Linux UI automation backend."
+        if name == "desktop_type":
+            text = str(args.get("text", ""))[:2000]
+            field = str(args.get("field", "") or "").strip()
+            if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+                return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
+            try:
+                type_text(text)
+                return f"Typed into {app or _linux_active_window_name()}."
+            except Exception as e:
+                return f"Linux fallback could not type text ({e}). Install wtype or ydotool for keyboard input."
+        return f"Unknown desktop tool {name}"
+
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
