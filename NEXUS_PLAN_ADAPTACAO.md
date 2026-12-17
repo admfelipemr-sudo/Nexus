@@ -4,7 +4,8 @@
 > `~/.openjarvis/` + subcomandos `chat/modelo/memoria/lembrete` no wrapper + `~/.local/bin/nexus`
 > repointado, backups `*.bak-pre-nexus-ptbr`) · Fase 3 parcial ✅ (mic Linux, STT/TTS pt-BR) ·
 > Fase 4 parcial ✅ (persona NEXUS, skills .md, `skills/aprovacoes/aprovar/negar/persona` no wrapper;
-> gates = approvals.db nativo) · Fases 2 e 5 pendentes (consolidação).
+> gates = approvals.db nativo) · Fase 5 ✅ sem importação (memórias legadas vazias; relatório em
+> `~/legado-nexus/2026-12-17/RELATORIO_CONSOLIDACAO.md`) · Fase 2 pendente (consolidação final).
 > Bases existentes (NÃO refazer): `~/OpenUltron` (fork codeWithNitish01/OpenUltron sobre
 > stanford open-jarvis/OpenJarvis, Apache-2.0), `~/nexus-portable/assistente.py`,
 > `~/nexus_pessoal.py`, runtime `~/.openjarvis/`.
