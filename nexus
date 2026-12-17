@@ -34,13 +34,87 @@ install_autostart() {
   "$PY" -m ultron.ultron_desktop --install-autostart
 }
 
+cmd_chat() {
+  # Sem pergunta: chat interativo. Com pergunta: pergunta única (ask carrega SOUL/MEMORY/USER).
+  if [ "$#" -eq 0 ]; then
+    exec "$PY" -m ultron.cli chat
+  fi
+  exec "$PY" -m ultron.cli ask "$@"
+}
+
+cmd_modelo() {
+  local cfg="$HOME/.openjarvis/config.toml"
+  if [ "$#" -eq 0 ]; then
+    echo "Modelo padrão atual (config.toml):"
+    grep -E '^default_model' "$cfg" || echo "(não definido)"
+    echo ""
+    echo "Modelos nos engines:"
+    "$PY" -m ultron.cli model list || true
+    return 0
+  fi
+  local novo="$1"
+  case "$novo" in *'"'*|*'/'*) echo "[nexus] nome de modelo inválido: $novo" >&2; return 1;; esac
+  cp "$cfg" "$cfg.bak-modelo-$(date +%Y%m%d%H%M%S)"
+  if grep -qE '^default_model[[:space:]]*=' "$cfg"; then
+    sed -i -E "s|^default_model[[:space:]]*=.*|default_model = \"$novo\"|" "$cfg"
+  else
+    echo "[nexus] default_model não encontrado no config.toml — edite manualmente:" >&2
+    echo "  [intelligence] default_model = \"$novo\"" >&2
+    return 1
+  fi
+  echo "[nexus] modelo padrão alterado para: $novo (vale para novas sessões; reinicie o backend se estiver no ar)"
+}
+
+cmd_memoria() {
+  # memoria            -> lista fatos do banco (memória canônica)
+  # memoria arquivo    -> mostra MEMORY.md legível
+  # memoria <sub...>   -> repassa para `ultron memory` (search/stats/list/clear/...)
+  if [ "${1:-}" = "arquivo" ]; then
+    cat "$HOME/.openjarvis/MEMORY.md"
+  elif [ "$#" -eq 0 ]; then
+    "$PY" -m ultron.cli memory list
+  else
+    "$PY" -m ultron.cli memory "$@"
+  fi
+}
+
+cmd_lembrete() {
+  # Uso: nexus lembrete <texto...> [--em "YYYY-MM-DD HH:MM"]
+  # Sem --em: amanhã às 09:00 (fuso local). Cria tarefa única (once) no scheduler.
+  local quando="" texto=() resto=("$@")
+  while [ "${#resto[@]}" -gt 0 ]; do
+    case "${resto[0]}" in
+      --em) quando="${resto[1]:-}"; resto=("${resto[@]:2}") ;;
+      *) texto+=("${resto[0]}"); resto=("${resto[@]:1}") ;;
+    esac
+  done
+  if [ "${#texto[@]}" -eq 0 ]; then
+    echo "Uso: ./nexus lembrete <texto> [--em \"YYYY-MM-DD HH:MM\"]" >&2
+    return 1
+  fi
+  local valor
+  if [ -n "$quando" ]; then
+    valor="$(date -d "$quando" -Iseconds)" || { echo "[nexus] data inválida: $quando" >&2; return 1; }
+  else
+    valor="$(date -d 'tomorrow 09:00' -Iseconds)"
+  fi
+  "$PY" -m ultron.cli scheduler create "${texto[*]}" --type once --value "$valor"
+  echo "[nexus] lembrete agendado para $valor"
+}
+
 show_status() {
   echo "== Nexus =="
   echo "pasta: $ROOT"
   if port_up "$PORT"; then echo "backend: ligado (:${PORT})"; else echo "backend: desligado (:${PORT})"; fi
   if [ -f "$HOME/.config/autostart/nexus-ultron.desktop" ]; then echo "inicialização automática: ligada"; else echo "inicialização automática: desligada"; fi
   echo "modelos (API):"
-  curl -s "http://127.0.0.1:$PORT/v1/models" 2>/dev/null | python -m json.tool | sed -n '1,20p' || echo "(backend offline)"
+  local modelos_json
+  modelos_json="$(curl -s "http://127.0.0.1:$PORT/v1/models" 2>/dev/null || true)"
+  if [ -n "$modelos_json" ]; then
+    printf '%s' "$modelos_json" | python -m json.tool | sed -n '1,20p' || echo "$modelos_json"
+  else
+    echo "(backend offline — ligue com: nexus backend)"
+  fi
 }
 
 menu() {
@@ -51,7 +125,9 @@ menu() {
   echo "  3) Ligar backend + HUD"
   echo "  4) Instalar inicialização automática"
   echo "  5) Ver status"
-  echo "  6) Sair"
+  echo "  6) Conversar (chat interativo)"
+  echo "  7) Ver memória"
+  echo "  8) Sair"
   read -rp "> " choice
   case "${choice:-}" in
     1) start_hud ;;
@@ -59,7 +135,9 @@ menu() {
     3) start_backend; "$PY" -m ultron.cli gui --no-server --frontend-port "$FRONT_PORT" --api-port "$PORT" ;;
     4) install_autostart ;;
     5) show_status ;;
-    6) exit 0 ;;
+    6) cmd_chat ;;
+    7) cmd_memoria ;;
+    8) exit 0 ;;
     *) echo "Opção inválida."; exit 1 ;;
   esac
 }
@@ -72,12 +150,21 @@ case "${1:-menu}" in
   tudo|all) start_hud ;;
   autostart|auto) install_autostart ;;
   status) show_status ;;
+  chat) shift; cmd_chat "$@" ;;
+  modelo) shift; cmd_modelo "$@" ;;
+  memória|memoria) shift; cmd_memoria "$@" ;;
+  lembrete) shift; cmd_lembrete "$@" ;;
   ajuda|help|-h|--help)
-    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|ajuda]"
+    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|chat|modelo|memoria|lembrete|ajuda]"
+    echo "  chat <pergunta...>              pergunta única (sem pergunta: chat interativo)"
+    echo "  modelo                          modelo atual + disponíveis"
+    echo "  modelo <nome>                   troca o modelo padrão no config.toml (com backup)"
+    echo "  memoria [arquivo|list|stats|search <termo>]"
+    echo "  lembrete <texto> [--em \"YYYY-MM-DD HH:MM\"]   (padrão: amanhã 09:00)"
     ;;
   *)
     echo "Comando desconhecido: $1"
-    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|ajuda]"
+    echo "Uso: ./nexus [menu|hud|orb|backend|tudo|autostart|status|chat|modelo|memoria|lembrete|ajuda]"
     exit 1
     ;;
 esac
