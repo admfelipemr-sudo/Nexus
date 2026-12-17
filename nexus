@@ -174,6 +174,18 @@ show_status() {
   fi
 }
 
+# Cérebro cloud: 9router local (OpenAI-compat) quando estiver no ar.
+# A chave é lida do config do 9router e nunca é impressa.
+if [ -z "${ULTRON_PROVIDER:-}" ] && port_up 4000; then
+  export ULTRON_PROVIDER="custom"
+  export ULTRON_API_BASE="http://127.0.0.1:4000/v1"
+  export ULTRON_CLOUD_MODEL="${ULTRON_CLOUD_MODEL:-auto}"
+  if [ -z "${ULTRON_API_KEY:-}" ] && [ -f "$HOME/.free-llm/config.json" ]; then
+    ULTRON_API_KEY="$("$PY" -c 'import json,os;print(json.load(open(os.path.expanduser("~/.free-llm/config.json")))["api_key"])' 2>/dev/null || true)"
+    [ -n "$ULTRON_API_KEY" ] && export ULTRON_API_KEY
+  fi
+fi
+
 menu() {
   echo ""
   echo "NEXUS - escolha uma opção:"
