@@ -547,22 +547,43 @@ function NexusPage() {
     localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
   }, []);
 
-  // Memória canônica: fatos que a Nexus lembra (gaveta).
-  const [memFacts, setMemFacts] = useState<string[] | null>(null);
+  // Memória canônica: fatos que a Nexus lembra (gaveta), com id para esquecer.
+  type MemFact = { id: number; fact: string };
+  const [memFacts, setMemFacts] = useState<MemFact[] | null>(null);
   const [memQuery, setMemQuery] = useState('');
+  const [memError, setMemError] = useState('');
+  const [confirmFact, setConfirmFact] = useState<number | null>(null);
   const loadFacts = useCallback(async (query = '') => {
+    setMemError('');
     try {
       const q = query.trim();
-      const r = await fetch(hub() + '/v1/memory/facts' + (q ? `?q=${encodeURIComponent(q)}` : ''), {
+      const r = await fetch(hub() + '/v1/memory/entries' + (q ? `?q=${encodeURIComponent(q)}` : ''), {
         headers: authHeaders(),
       });
       if (!r.ok) throw new Error(`memory ${r.status}`);
-      const d = (await r.json()) as { facts?: string[] };
-      setMemFacts(d.facts ?? []);
-    } catch {
+      const d = (await r.json()) as { entries?: MemFact[] };
+      setMemFacts(d.entries ?? []);
+    } catch (e) {
+      setMemError((e as Error)?.message ?? 'falha ao carregar a memória');
       setMemFacts([]);
     }
   }, []);
+  const forgetFact = useCallback(
+    async (f: MemFact) => {
+      try {
+        const r = await fetch(hub() + `/v1/memory/entries/${f.id}`, {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        if (!r.ok) throw new Error(`memory ${r.status}`);
+        setConfirmFact(null);
+        await loadFacts(memQuery);
+      } catch (e) {
+        setMemError((e as Error)?.message ?? 'falha ao esquecer');
+      }
+    },
+    [loadFacts, memQuery],
+  );
 
   // Agentes e ferramentas: painel próprio da NEXUS (o legado tem a versão completa).
   const [showAgents, setShowAgents] = useState(false);
@@ -716,6 +737,28 @@ function NexusPage() {
     setShowDiag(true);
     void loadTraces();
   }, [loadTraces]);
+
+  // Log ao vivo do servidor enquanto o Diagnóstico estiver aberto.
+  const [logLines, setLogLines] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!showDiag) return;
+    let alive = true;
+    const load = async () => {
+      try {
+        const r = await fetch(hub() + '/v1/logs?limit=120', { headers: authHeaders() });
+        const d = (await r.json()) as { lines?: string[] };
+        if (alive) setLogLines(d.lines ?? []);
+      } catch {
+        if (alive) setLogLines([]);
+      }
+    };
+    void load();
+    const id = window.setInterval(() => void load(), 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [showDiag]);
 
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
@@ -2102,6 +2145,14 @@ function NexusPage() {
             ) : (
               <p className="jv-hint">Nenhuma execução registrada ainda.</p>
             )}
+            <h3 className="jv-sub-head">Log do servidor</h3>
+            <pre className="jv-log-lines">
+              {logLines === null
+                ? 'Carregando...'
+                : logLines.length
+                  ? logLines.join('\n')
+                  : 'Sem linhas ainda.'}
+            </pre>
           </aside>
         </div>
       )}
@@ -2202,11 +2253,28 @@ function NexusPage() {
               <button className="jv-reset" onClick={() => void loadFacts('')}>
                 Ver o que eu lembro
               </button>
+              {memError && <p className="jv-hint">{memError}</p>}
               {memFacts !== null &&
                 (memFacts.length ? (
                   <ul className="jv-memory-list">
-                    {memFacts.map((f, i) => (
-                      <li key={i}>{f}</li>
+                    {memFacts.map((f) => (
+                      <li key={f.id}>
+                        {f.fact}
+                        {confirmFact === f.id ? (
+                          <>
+                            <button className="jv-reset" onClick={() => void forgetFact(f)}>
+                              Confirmar
+                            </button>
+                            <button className="jv-reset" onClick={() => setConfirmFact(null)}>
+                              Cancelar
+                            </button>
+                          </>
+                        ) : (
+                          <button className="jv-reset" onClick={() => setConfirmFact(f.id)}>
+                            Esquecer
+                          </button>
+                        )}
+                      </li>
                     ))}
                   </ul>
                 ) : (
@@ -2699,6 +2767,7 @@ const CSS = `
 .jv-agent-instr{margin-top:6px}
 .jv-agent-instr textarea{width:100%;margin-top:6px;font:inherit;font-size:12px;background:transparent;color:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;resize:vertical}
 .jv-agent-instr-text{display:block;margin-top:4px;opacity:.7;font-size:11px}
+.jv-log-lines{max-height:220px;overflow:auto;margin:8px 0 0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:var(--muted)}
 .jv-drawer{width:min(380px,100%);height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:20px 22px;background:#061118;border-left:1px solid var(--line);animation:jv-slide .25s ease-out}
 .jv-drawer-head{display:flex;justify-content:space-between;align-items:center}
 .jv-actions{width:min(520px,100%)}

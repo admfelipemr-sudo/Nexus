@@ -68,15 +68,15 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
 - [x] **0. NEXUS como única interface** — raiz renderiza a NEXUS; app original fora da navegação.
 - [ ] **1. Provedores/APIs e parâmetros de geração** — parcial: temperatura e máximo de tokens
   portados para a gaveta (backend `_ReplyRequest` valida e repassa). Providers/API keys pendentes.
-- [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar) e botão
-  "Nova conversa". Falta apagar fatos e gerenciar sessões antigas.
+- [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar/esquecer
+  com confirmação) e botão "Nova conversa". Falta gerenciar sessões antigas.
 - [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
   (pausar/retomar/rodar), cria agente por template, edita instrução e lista ferramentas.
   Falta canais, MCP e demais integrações.
 - [ ] **4. Data sources** — parcial: drawer NEXUS lista conectores (/v1/connectors) com status,
   trechos indexados e ações Conectar (OAuth) / Sincronizar. Falta configurar credenciais na NEXUS.
 - [ ] **5. Logs e monitoramento** — parcial: drawer NEXUS "Diagnóstico" lista as execuções
-  recentes (/v1/traces) com duração, agente, modelo, tokens e hora. Falta log ao vivo do servidor.
+  recentes (/v1/traces) e o log ao vivo do servidor (/v1/logs, polling 4s).
 
 Critério de pronto: a função existe numa tela/controle da NEXUS, testada, e a seção correspondente
 sai do legado.

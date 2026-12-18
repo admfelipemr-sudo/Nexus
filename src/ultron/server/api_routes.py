@@ -7,6 +7,7 @@ import inspect
 import io
 import json
 import logging
+from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -268,6 +269,22 @@ def memory_search(req: MemorySearchRequest, request: Request):
         return {"results": items}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@memory_router.get("/entries")
+def memory_entries_list(request: Request, q: str = "", limit: int = 200):
+    """Remembered facts with ids (for reviewing and forgetting in the Nexus UI)."""
+    from ultron.server import assistant_tools
+
+    return {"entries": assistant_tools.memory_entries(limit=limit, query=q)}
+
+
+@memory_router.delete("/entries/{fact_id}")
+def memory_entry_delete(fact_id: int):
+    """Delete one remembered fact by id (the Nexus UI asks first)."""
+    from ultron.server import assistant_tools
+
+    return {"deleted": assistant_tools.forget_memory(fact_id)}
 
 
 @memory_router.get("/facts")
@@ -1310,14 +1327,54 @@ async def start_optimize_run(req: OptimizeRunRequest, request: Request):
     return {"status": "started", "run_id": "placeholder"}
 
 
+# ---- Live log ring: recent server lines for the Nexus Diagnostics panel ----
+
+_LOG_RING: deque[str] = deque(maxlen=400)
+_LOG_RING_INSTALLED = False
+
+
+def _install_log_ring() -> None:
+    """Keep the last 400 'ultron' log lines in memory (read by GET /v1/logs)."""
+    global _LOG_RING_INSTALLED
+    if _LOG_RING_INSTALLED:
+        return
+
+    class _RingHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            try:
+                _LOG_RING.append(self.format(record))
+            except Exception:
+                pass
+
+    handler = _RingHandler()
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    handler.setLevel(logging.INFO)
+    logging.getLogger("ultron").addHandler(handler)
+    _LOG_RING_INSTALLED = True
+
+
+logs_router = APIRouter(prefix="/v1/logs", tags=["logs"])
+
+
+@logs_router.get("")
+def recent_logs(limit: int = 100):
+    """Recent server log lines (in memory, newest last)."""
+    _install_log_ring()
+    return {"lines": list(_LOG_RING)[-max(1, min(limit, 400)) :]}
+
+
 def include_all_routes(app) -> None:
     """Include all extended API routers in a FastAPI app."""
+    _install_log_ring()
     from ultron.server.approval_routes import (
         router as approval_router,  # noqa: PLC0415
     )
 
     app.include_router(approval_router)
     app.include_router(agents_router)
+    app.include_router(logs_router)
     app.include_router(memory_router)
     app.include_router(traces_router)
     app.include_router(telemetry_router)

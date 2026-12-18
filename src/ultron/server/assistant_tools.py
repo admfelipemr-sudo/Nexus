@@ -197,6 +197,26 @@ def memory_facts(limit: int = 40) -> list[str]:
         ]
 
 
+def memory_entries(limit: int = 200, query: str = "") -> list[dict]:
+    """Facts with their ids (newest first); query filters textually."""
+    sql = "SELECT id, fact FROM memory"
+    args: list = []
+    if query.strip():
+        sql += " WHERE fact LIKE ?"
+        args.append(f"%{query.strip()}%")
+    sql += " ORDER BY id DESC LIMIT ?"
+    args.append(limit)
+    with _lock, db() as con:
+        return [{"id": r[0], "fact": r[1]} for r in con.execute(sql, args)]
+
+
+def forget_memory(fact_id: int) -> bool:
+    """Delete one remembered fact by id. True when something was deleted."""
+    with _lock, db() as con:
+        n = con.execute("DELETE FROM memory WHERE id = ?", (fact_id,)).rowcount
+    return n > 0
+
+
 # -- reminders + events ----------------------------------------------------------
 # Events (fired reminders, the morning brief) wait here until the HUD or the
 # desktop app picks them up to speak them; Telegram gets them immediately.
