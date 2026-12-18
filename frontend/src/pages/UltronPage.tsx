@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot, Database, Activity } from 'lucide-react';
-import { authHeaders, createManagedAgent, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, updateManagedAgent, type AgentTemplate, type ManagedAgent, type ToolInfo } from '../lib/api';
+import { authHeaders, createManagedAgent, fetchAgentChannels, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, unbindAgentChannel, updateManagedAgent, type AgentTemplate, type ChannelBinding, type ManagedAgent, type ToolInfo } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
@@ -650,6 +650,29 @@ function NexusPage() {
     },
     [instructionDraft, loadAgents],
   );
+
+  // Canais vinculados a um agente (Telegram, Slack...): listar e desvincular.
+  const [channelsFor, setChannelsFor] = useState<string | null>(null);
+  const [agentChannels, setAgentChannels] = useState<ChannelBinding[]>([]);
+  const [confirmUnbind, setConfirmUnbind] = useState<string | null>(null);
+  const loadChannels = useCallback(async (agentId: string) => {
+    setChannelsFor(agentId);
+    setConfirmUnbind(null);
+    try {
+      setAgentChannels(await fetchAgentChannels(agentId));
+    } catch {
+      setAgentChannels([]);
+    }
+  }, []);
+  const unbindChannel = useCallback(async (agentId: string, bindingId: string) => {
+    try {
+      await unbindAgentChannel(agentId, bindingId);
+      setConfirmUnbind(null);
+      setAgentChannels(await fetchAgentChannels(agentId));
+    } catch (e) {
+      setAgentError((e as Error)?.message ?? 'falha ao desvincular canal');
+    }
+  }, []);
 
   // Fontes de dados (conectores): listar, sincronizar e iniciar OAuth.
   type Connector = {
@@ -1994,6 +2017,9 @@ function NexusPage() {
                       <button className="jv-reset" onClick={() => void decideAgent(a, 'run')}>
                         Rodar
                       </button>
+                      <button className="jv-reset" onClick={() => void loadChannels(a.id)}>
+                        Canais
+                      </button>
                     </div>
                     <div className="jv-agent-instr">
                       {editingAgent === a.id ? (
@@ -2032,6 +2058,35 @@ function NexusPage() {
                         </>
                       )}
                     </div>
+                    {channelsFor === a.id && (
+                      <div className="jv-agent-instr">
+                        {agentChannels.length ? (
+                          <ul className="jv-memory-list">
+                            {agentChannels.map((b) => (
+                              <li key={b.id}>
+                                {b.channel_type}
+                                {confirmUnbind === b.id ? (
+                                  <>
+                                    <button className="jv-reset" onClick={() => void unbindChannel(a.id, b.id)}>
+                                      Confirmar
+                                    </button>
+                                    <button className="jv-reset" onClick={() => setConfirmUnbind(null)}>
+                                      Cancelar
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button className="jv-reset" onClick={() => setConfirmUnbind(b.id)}>
+                                    Desvincular
+                                  </button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="jv-hint">Nenhum canal vinculado.</p>
+                        )}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
