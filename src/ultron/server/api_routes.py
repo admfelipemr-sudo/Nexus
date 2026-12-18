@@ -270,6 +270,18 @@ def memory_search(req: MemorySearchRequest, request: Request):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@memory_router.get("/facts")
+def memory_facts_list(request: Request, q: str = ""):
+    """List what Nexus remembers (newest first); ``q`` filters textually."""
+    from ultron.server import assistant_tools
+
+    facts = assistant_tools.memory_facts()
+    if q.strip():
+        needle = q.strip().casefold()
+        facts = [f for f in facts if needle in f.casefold()]
+    return {"facts": facts}
+
+
 @memory_router.get("/stats")
 def memory_stats(request: Request):
     """Get memory backend statistics."""

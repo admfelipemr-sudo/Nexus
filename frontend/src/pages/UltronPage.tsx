@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
+import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -539,6 +539,31 @@ function NexusPage() {
 
   const say = useCallback((line: Line) => setLog((l) => [...l.slice(-60), line]), []);
 
+  // Uma conversa nova: zera o contexto enviado ao modelo e marca a partir de quando
+  // o histórico antigo não deve mais ser enviado.
+  const newConversation = useCallback(() => {
+    historyRef.current = [];
+    replyRef.current = '';
+    localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
+  }, []);
+
+  // Memória canônica: fatos que a Nexus lembra (gaveta).
+  const [memFacts, setMemFacts] = useState<string[] | null>(null);
+  const [memQuery, setMemQuery] = useState('');
+  const loadFacts = useCallback(async (query = '') => {
+    try {
+      const q = query.trim();
+      const r = await fetch(hub() + '/v1/memory/facts' + (q ? `?q=${encodeURIComponent(q)}` : ''), {
+        headers: authHeaders(),
+      });
+      if (!r.ok) throw new Error(`memory ${r.status}`);
+      const d = (await r.json()) as { facts?: string[] };
+      setMemFacts(d.facts ?? []);
+    } catch {
+      setMemFacts([]);
+    }
+  }, []);
+
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
     const stream = streamRef.current;
@@ -832,9 +857,7 @@ function NexusPage() {
       if (LEARN_VOICE.test(text)) setTour(VOICE);
 
       if (NEW_CHAT.test(text)) {
-        historyRef.current = [];
-        replyRef.current = '';
-        localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
+        newConversation();
         say({ role: 'ultron', text: 'Conversa limpa.' });
         abortRef.current = null;
         return resume();
@@ -1439,6 +1462,20 @@ function NexusPage() {
             <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
           </div>
           <button
+            className="jv-icon"
+            onClick={() => {
+              abortRef.current?.abort();
+              abortRef.current = null;
+              newConversation();
+              setLog([{ role: 'ultron', text: 'Conversa limpa.' }]);
+              go('idle');
+            }}
+            aria-label="Nova conversa"
+            title="Nova conversa"
+          >
+            <Plus size={18} />
+          </button>
+          <button
             className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
             onClick={() => setVision((v) => !v)}
             aria-label={vision ? 'Exit vision mode' : 'Vision mode'}
@@ -1777,6 +1814,34 @@ function NexusPage() {
                 }
               />
             </label>
+
+            <fieldset>
+              <legend>Memória</legend>
+              <div className="jv-memory-search">
+                <input
+                  value={memQuery}
+                  onChange={(e) => setMemQuery(e.target.value)}
+                  placeholder="Filtrar o que eu lembro..."
+                  onKeyDown={(e) => e.key === 'Enter' && void loadFacts(memQuery)}
+                />
+                <button className="jv-reset" onClick={() => void loadFacts(memQuery)}>
+                  Buscar
+                </button>
+              </div>
+              <button className="jv-reset" onClick={() => void loadFacts('')}>
+                Ver o que eu lembro
+              </button>
+              {memFacts !== null &&
+                (memFacts.length ? (
+                  <ul className="jv-memory-list">
+                    {memFacts.map((f, i) => (
+                      <li key={i}>{f}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="jv-hint">Nada salvo ainda.</p>
+                ))}
+            </fieldset>
 
             <label>
               Reconhecimento de fala
@@ -2129,7 +2194,7 @@ const CSS = `
 .jv-core{position:relative;width:min(56vh,46vw,520px);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
 .jv-rings{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--acc);overflow:visible;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--acc) 55%,transparent))}
 .jv-rings g{transform-origin:200px 200px;will-change:transform}
-.jv-canvas{position:absolute;inset:0;width:100%;height:100%}
+.jv-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .jv-humanoid{position:absolute;inset:0;z-index:0;pointer-events:none}
 .jv-mode-pills{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 .jv-vis-pill{display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border-radius:999px;border:1px solid var(--acc);
@@ -2156,7 +2221,8 @@ const CSS = `
 .jv-look-humanoid .jv-core-wrap{align-self:end;margin-bottom:6px}
 
 .jv-look-humanoid{background:#030102;--panel:rgba(10,2,3,.28)}
-.jv-top,.jv-stage,.jv-bar{z-index:1}
+.jv-stage{z-index:1}
+.jv-top,.jv-bar{z-index:3}
 .jv-fold{display:flex;align-items:center;gap:10px;width:100%;min-height:28px;padding:0;border:0;background:none;color:var(--acc);cursor:pointer;font:inherit;text-align:left}
 .jv-fold h2{margin:0!important}
 .jv-fold h2{flex:none}
@@ -2245,6 +2311,10 @@ const CSS = `
 .jv-mic{display:grid;place-items:center;width:48px;height:48px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer;transition:all .2s}
 .jv-mic.on{background:var(--acc);color:#001018;border-color:var(--acc);box-shadow:0 0 18px color-mix(in srgb,var(--acc) 60%,transparent)}
 .jv-scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;justify-content:flex-end;z-index:10;animation:jv-fade .2s ease-out}
+.jv-memory-list{margin:8px 0 0;padding-left:18px;max-height:160px;overflow:auto;font-size:12px;color:var(--muted)}
+.jv-memory-list small{opacity:.6;margin-left:6px}
+.jv-memory-search{display:flex;gap:8px;margin-top:10px}
+.jv-memory-search input{flex:1;min-width:0}
 .jv-drawer{width:min(380px,100%);height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:20px 22px;background:#061118;border-left:1px solid var(--line);animation:jv-slide .25s ease-out}
 .jv-drawer-head{display:flex;justify-content:space-between;align-items:center}
 .jv-actions{width:min(520px,100%)}

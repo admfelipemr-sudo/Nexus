@@ -68,7 +68,8 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
 - [x] **0. NEXUS como única interface** — raiz renderiza a NEXUS; app original fora da navegação.
 - [ ] **1. Provedores/APIs e parâmetros de geração** — parcial: temperatura e máximo de tokens
   portados para a gaveta (backend `_ReplyRequest` valida e repassa). Providers/API keys pendentes.
-- [ ] **2. Histórico e memória**
+- [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar) e botão
+  "Nova conversa". Falta apagar fatos e gerenciar sessões antigas.
 - [ ] **3. Agentes, ferramentas e integrações**
 - [ ] **4. Data sources**
 - [ ] **5. Logs e monitoramento**
