@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot } from 'lucide-react';
+import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot, Database } from 'lucide-react';
 import { authHeaders, createManagedAgent, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, updateManagedAgent, type AgentTemplate, type ManagedAgent, type ToolInfo } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -629,6 +629,62 @@ function NexusPage() {
     },
     [instructionDraft, loadAgents],
   );
+
+  // Fontes de dados (conectores): listar, sincronizar e iniciar OAuth.
+  type Connector = {
+    connector_id: string;
+    display_name: string;
+    auth_type: string;
+    connected: boolean;
+    chunks?: number;
+  };
+  const [showSources, setShowSources] = useState(false);
+  const [connectors, setConnectors] = useState<Connector[] | null>(null);
+  const [sourceError, setSourceError] = useState('');
+  const [syncing, setSyncing] = useState('');
+  const loadConnectors = useCallback(async () => {
+    setSourceError('');
+    try {
+      const r = await fetch(hub() + '/v1/connectors', { headers: authHeaders() });
+      if (!r.ok) throw new Error(`connectors ${r.status}`);
+      const d = (await r.json()) as { connectors?: Connector[] };
+      setConnectors(d.connectors ?? []);
+    } catch (e) {
+      setSourceError((e as Error)?.message ?? 'falha ao carregar fontes');
+      setConnectors([]);
+    }
+  }, []);
+  const openSources = useCallback(() => {
+    setShowSources(true);
+    if (connectors === null) void loadConnectors();
+  }, [connectors, loadConnectors]);
+  const syncConnector = useCallback(
+    async (c: Connector) => {
+      setSyncing(c.connector_id);
+      try {
+        const r = await fetch(hub() + `/v1/connectors/${c.connector_id}/sync`, {
+          method: 'POST',
+          headers: authHeaders(),
+        });
+        if (!r.ok) throw new Error(`sync ${r.status}`);
+        await loadConnectors();
+      } catch (e) {
+        setSourceError((e as Error)?.message ?? 'falha ao sincronizar');
+      } finally {
+        setSyncing('');
+      }
+    },
+    [loadConnectors],
+  );
+  const connectConnector = useCallback((c: Connector) => {
+    if (/oauth/i.test(c.auth_type)) {
+      window.open(hub() + `/v1/connectors/${c.connector_id}/oauth/start`, '_blank', 'noopener');
+    } else {
+      setSourceError(
+        `Conexão de ${c.display_name} (${c.auth_type}) ainda é feita no painel técnico (/legacy).`,
+      );
+    }
+  }, []);
 
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
@@ -1530,6 +1586,9 @@ function NexusPage() {
           <button className="jv-icon" onClick={openAgents} aria-label="Agentes e ferramentas" title="Agentes e ferramentas">
             <Bot size={18} />
           </button>
+          <button className="jv-icon" onClick={openSources} aria-label="Fontes de dados" title="Fontes de dados">
+            <Database size={18} />
+          </button>
           <button
             className="jv-icon"
             onClick={() => {
@@ -1917,6 +1976,56 @@ function NexusPage() {
                   ))}
                 </ul>
               </>
+            )}
+          </aside>
+        </div>
+      )}
+      {showSources && (
+        <div className="jv-scrim" onClick={() => setShowSources(false)}>
+          <aside className="jv-drawer" role="dialog" aria-label="Fontes de dados" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head">
+              <h2>Fontes de dados</h2>
+              <button className="jv-icon" onClick={() => setShowSources(false)} aria-label="Fechar fontes">
+                <X size={18} />
+              </button>
+            </div>
+            {sourceError && <p className="jv-hint">{sourceError}</p>}
+            {connectors === null ? (
+              <p className="jv-hint">Carregando...</p>
+            ) : connectors.length ? (
+              <ul className="jv-agent-list">
+                {connectors.map((c) => (
+                  <li key={c.connector_id}>
+                    <div className="jv-agent-name">
+                      <b>{c.display_name}</b>
+                      <span className={`jv-agent-status ${c.connected ? 'running' : ''}`}>
+                        {c.connected ? 'conectado' : 'desconectado'}
+                      </span>
+                    </div>
+                    <small>
+                      {c.auth_type}
+                      {typeof c.chunks === 'number' ? ` · ${c.chunks} trechos indexados` : ''}
+                    </small>
+                    <div className="jv-agent-actions">
+                      {c.connected ? (
+                        <button
+                          className="jv-reset"
+                          disabled={syncing === c.connector_id}
+                          onClick={() => void syncConnector(c)}
+                        >
+                          {syncing === c.connector_id ? 'Sincronizando...' : 'Sincronizar'}
+                        </button>
+                      ) : (
+                        <button className="jv-reset" onClick={() => connectConnector(c)}>
+                          Conectar
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="jv-hint">Nenhum conector registrado.</p>
             )}
           </aside>
         </div>

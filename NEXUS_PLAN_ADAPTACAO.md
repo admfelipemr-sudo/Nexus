@@ -73,7 +73,8 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
 - [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
   (pausar/retomar/rodar), cria agente por template, edita instrução e lista ferramentas.
   Falta canais, MCP e demais integrações.
-- [ ] **4. Data sources**
+- [ ] **4. Data sources** — parcial: drawer NEXUS lista conectores (/v1/connectors) com status,
+  trechos indexados e ações Conectar (OAuth) / Sincronizar. Falta configurar credenciais na NEXUS.
 - [ ] **5. Logs e monitoramento**
 
 Critério de pronto: a função existe numa tela/controle da NEXUS, testada, e a seção correspondente
