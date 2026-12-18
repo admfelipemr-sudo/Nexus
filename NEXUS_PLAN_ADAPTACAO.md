@@ -75,7 +75,8 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
   Falta canais, MCP e demais integrações.
 - [ ] **4. Data sources** — parcial: drawer NEXUS lista conectores (/v1/connectors) com status,
   trechos indexados e ações Conectar (OAuth) / Sincronizar. Falta configurar credenciais na NEXUS.
-- [ ] **5. Logs e monitoramento**
+- [ ] **5. Logs e monitoramento** — parcial: drawer NEXUS "Diagnóstico" lista as execuções
+  recentes (/v1/traces) com duração, agente, modelo, tokens e hora. Falta log ao vivo do servidor.
 
 Critério de pronto: a função existe numa tela/controle da NEXUS, testada, e a seção correspondente
 sai do legado.

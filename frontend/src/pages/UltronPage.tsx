@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot, Database } from 'lucide-react';
+import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot, Database, Activity } from 'lucide-react';
 import { authHeaders, createManagedAgent, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, updateManagedAgent, type AgentTemplate, type ManagedAgent, type ToolInfo } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -685,6 +685,37 @@ function NexusPage() {
       );
     }
   }, []);
+
+  // Diagnóstico: traces recentes do backend (execuções, latência, tokens).
+  type Trace = {
+    id: string;
+    query?: string;
+    agent?: string;
+    model?: string;
+    duration_ms?: number;
+    created_at?: string | null;
+    total_tokens?: number;
+    outcome?: string;
+  };
+  const [showDiag, setShowDiag] = useState(false);
+  const [traces, setTraces] = useState<Trace[] | null>(null);
+  const [diagError, setDiagError] = useState('');
+  const loadTraces = useCallback(async () => {
+    setDiagError('');
+    try {
+      const r = await fetch(hub() + '/v1/traces?limit=15', { headers: authHeaders() });
+      if (!r.ok) throw new Error(`traces ${r.status}`);
+      const d = (await r.json()) as { traces?: Trace[] };
+      setTraces(d.traces ?? []);
+    } catch (e) {
+      setDiagError((e as Error)?.message ?? 'falha ao carregar diagnóstico');
+      setTraces([]);
+    }
+  }, []);
+  const openDiag = useCallback(() => {
+    setShowDiag(true);
+    void loadTraces();
+  }, [loadTraces]);
 
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
@@ -1589,6 +1620,9 @@ function NexusPage() {
           <button className="jv-icon" onClick={openSources} aria-label="Fontes de dados" title="Fontes de dados">
             <Database size={18} />
           </button>
+          <button className="jv-icon" onClick={openDiag} aria-label="Diagnóstico" title="Diagnóstico: execuções recentes">
+            <Activity size={18} />
+          </button>
           <button
             className="jv-icon"
             onClick={() => {
@@ -2026,6 +2060,47 @@ function NexusPage() {
               </ul>
             ) : (
               <p className="jv-hint">Nenhum conector registrado.</p>
+            )}
+          </aside>
+        </div>
+      )}
+      {showDiag && (
+        <div className="jv-scrim" onClick={() => setShowDiag(false)}>
+          <aside className="jv-drawer" role="dialog" aria-label="Diagnóstico" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head">
+              <h2>Diagnóstico</h2>
+              <button className="jv-icon" onClick={() => setShowDiag(false)} aria-label="Fechar diagnóstico">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="jv-agent-actions">
+              <button className="jv-reset" onClick={() => void loadTraces()}>
+                Atualizar
+              </button>
+            </div>
+            {diagError && <p className="jv-hint">{diagError}</p>}
+            {traces === null ? (
+              <p className="jv-hint">Carregando...</p>
+            ) : traces.length ? (
+              <ul className="jv-agent-list">
+                {traces.map((t) => (
+                  <li key={t.id}>
+                    <div className="jv-agent-name">
+                      <b>{(t.query || '(sem pergunta)').slice(0, 84)}</b>
+                      <span className={`jv-agent-status ${t.outcome === 'error' ? 'error' : ''}`}>
+                        {typeof t.duration_ms === 'number' ? `${(t.duration_ms / 1000).toFixed(1)}s` : t.outcome || ''}
+                      </span>
+                    </div>
+                    <small>
+                      {t.agent || 'agente'} · {t.model || 'modelo'}{' '}
+                      {typeof t.total_tokens === 'number' ? `· ${t.total_tokens} tokens` : ''}
+                      {t.created_at ? ` · ${new Date(t.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="jv-hint">Nenhuma execução registrada ainda.</p>
             )}
           </aside>
         </div>
