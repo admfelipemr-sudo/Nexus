@@ -62,3 +62,16 @@
   já coberto por engine multi/OmniRoute — validar e aposentar duplicatas.
 
 Regras: nunca remover o que funciona; segredos só em env; loopback-only; confirmar antes de enviar/apagar.
+
+## 5. Portas da interface NEXUS (app original isolado em `/legacy/*`)
+
+- [x] **0. NEXUS como única interface** — raiz renderiza a NEXUS; app original fora da navegação.
+- [ ] **1. Provedores/APIs e parâmetros de geração** — parcial: temperatura e máximo de tokens
+  portados para a gaveta (backend `_ReplyRequest` valida e repassa). Providers/API keys pendentes.
+- [ ] **2. Histórico e memória**
+- [ ] **3. Agentes, ferramentas e integrações**
+- [ ] **4. Data sources**
+- [ ] **5. Logs e monitoramento**
+
+Critério de pronto: a função existe numa tela/controle da NEXUS, testada, e a seção correspondente
+sai do legado.

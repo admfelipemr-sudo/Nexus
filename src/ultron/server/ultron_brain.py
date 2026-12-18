@@ -565,6 +565,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
     own_browser: bool = True,
     model: str = BRAIN_MODEL,
     effort: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first."""
@@ -572,10 +574,12 @@ def _chat_stream(  # -> Generator[str, None, dict]
     body = {
         "model": model_id,
         "messages": messages,
-        "max_tokens": 2000 if effort else 700,  # thinking counts toward the limit
+        "max_tokens": max_tokens or (2000 if effort else 700),  # thinking counts toward the limit
         "reasoning_effort": effort or os.environ.get("ULTRON_BRAIN_EFFORT", "none"),
-        "temperature": float(
-            os.environ.get("ULTRON_BRAIN_TEMP", "0.2")
+        "temperature": (
+            temperature
+            if temperature is not None
+            else float(os.environ.get("ULTRON_BRAIN_TEMP", "0.2"))
         ),  # steady tool picks
         "stream": True,
         "tools": _tools(own_browser),
@@ -634,7 +638,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
             raise
         if model != CLOUD_MODEL:
             logger.warning("Brain %s failed (%s); using %s", model, exc, CLOUD_MODEL)
-            return (yield from _chat_stream(messages, own_browser, CLOUD_MODEL, effort))
+            return (yield from _chat_stream(messages, own_browser, CLOUD_MODEL, effort, temperature, max_tokens))
         logger.warning(
             "Cloud brain stream failed (%s); using local %s without tools",
             exc,
@@ -1459,14 +1463,24 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
     return None
 
 
-def reply_stream(conv: str, messages: list[dict[str, Any]]):
+def reply_stream(
+    conv: str,
+    messages: list[dict[str, Any]],
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+):
     """Answer the conversation, yielding text as it is generated."""
-    for item in reply_events(conv, messages):
+    for item in reply_events(conv, messages, temperature, max_tokens):
         if isinstance(item, str):
             yield item
 
 
-def reply_events(conv: str, messages: list[dict[str, Any]]):
+def reply_events(
+    conv: str,
+    messages: list[dict[str, Any]],
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+):
     """Like reply_stream, but also yields small status dicts for the HUD orb.
 
     Text comes as str. Status comes as dicts:
@@ -1609,7 +1623,11 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         12
     ):  # bounded tool rounds (the model often does one click per round)
         gen = _chat_stream(
-            convo, own_browser, effort="low" if page_task and rounds == 0 else None
+            convo,
+            own_browser,
+            effort="low" if page_task and rounds == 0 else None,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
         buf, live, muted = "", False, False
         while True:
@@ -1788,6 +1806,9 @@ class _ReplyRequest(BaseModel):
     events: bool = False
     # Vision mode: one webcam frame (JPEG data URL) to answer about. Never stored.
     image: str | None = Field(None, max_length=3_000_000)
+    # Generation controls from the Nexus settings drawer (None = backend default).
+    temperature: float | None = Field(None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(None, ge=64, le=8192)
 
 
 # A status frame in the reply stream: ASCII record separator, one JSON line.
@@ -1904,7 +1925,9 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
-            for item in reply_events(req.conversation_id, messages):
+            for item in reply_events(
+                req.conversation_id, messages, req.temperature, req.max_tokens
+            ):
                 if isinstance(item, str):
                     said += item
                     if re.search(r"[.!?।]\s*$", said):

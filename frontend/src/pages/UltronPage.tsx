@@ -62,6 +62,8 @@ type Settings = {
   pauseMs: number;
   bargeIn: boolean;
   orb: 'neural' | 'classic';
+  temperature: number;
+  maxTokens: number;
 };
 
 const DEFAULTS: Settings = {
@@ -80,6 +82,8 @@ const DEFAULTS: Settings = {
   pauseMs: 1600,
   bargeIn: true,
   orb: 'neural',
+  temperature: 0.2,
+  maxTokens: 700,
 };
 
 const CLOUD_MODEL = 'cloud-auto';
@@ -928,6 +932,8 @@ function NexusPage() {
               conversation_id: 'voice',
               messages,
               events: true,
+              temperature: settings.temperature,
+              max_tokens: settings.maxTokens,
               image: (visionRef.current && visionFrame.grab()) || undefined,
             }),
             signal: abort.signal,
@@ -1742,6 +1748,34 @@ function NexusPage() {
                   <option key={id} value={id}>Local · {id}</option>
                 ))}
               </select>
+            </label>
+
+            <label>
+              Temperatura <output>{settings.temperature.toFixed(2)}</output>
+              <input
+                type="range"
+                min="0"
+                max="1.5"
+                step="0.05"
+                value={settings.temperature}
+                onChange={(e) => update({ temperature: Number(e.target.value) })}
+              />
+            </label>
+
+            <label>
+              Máximo de tokens
+              <input
+                type="number"
+                min="64"
+                max="8192"
+                step="64"
+                value={settings.maxTokens}
+                onChange={(e) =>
+                  update({
+                    maxTokens: Math.max(64, Math.min(8192, Number(e.target.value) || 700)),
+                  })
+                }
+              />
             </label>
 
             <label>
