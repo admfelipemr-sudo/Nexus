@@ -1,0 +1,27 @@
+# Configuração de exemplo do Nexus.
+# Copie para ~/.openjarvis/config.toml (o setup faz isso se não existir).
+# Nada aqui contém segredos: chaves ficam em ~/.openjarvis/cloud-keys.env.
+
+[engine]
+default = "ollama"
+
+[engine.ollama]
+# host = "http://localhost:11434"
+
+[intelligence]
+# Modelo padrão. Qualquer modelo do engine configurado (Ollama ou endpoint
+# OpenAI-compatible) serve.
+default_model = "qwen2.5:3b"
+
+[agent]
+default_agent = "simple"
+
+[tools]
+enabled = ["code_interpreter", "web_search", "file_read", "shell_exec"]
+
+[security]
+profile = "personal"
+
+[speech]
+# STT local. "cpu" funciona em qualquer PC; "auto" tenta CUDA primeiro.
+device = "cpu"
