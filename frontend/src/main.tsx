@@ -2,12 +2,11 @@
 import './lib/polyfills';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router';
+import { BrowserRouter, Route, Routes } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import { UltronPage } from './pages/UltronPage';
 import { initApiBase } from './lib/api';
-import { onPhone } from './lib/phone';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
 
@@ -40,8 +39,13 @@ initApiBase().finally(() => {
     <StrictMode>
       <ErrorBoundary>
         <BrowserRouter>
-          {/* The Android app is the Ultron HUD only: no desktop setup, dashboard or updater. */}
-          {onPhone() ? <UltronPage /> : <App />}
+          {/* Nexus é a única interface. O app original do OpenJarvis/Ultron
+              fica isolado em /legacy/* como painel técnico, fora da navegação,
+              para preservar funcionalidades enquanto elas são portadas. */}
+          <Routes>
+            <Route path="/*" element={<UltronPage />} />
+            <Route path="/legacy/*" element={<App />} />
+          </Routes>
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,

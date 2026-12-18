@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
@@ -243,7 +242,6 @@ export function UltronPage() {
 }
 
 function NexusPage() {
-  const navigate = useNavigate();
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -1213,13 +1211,12 @@ function NexusPage() {
         else if (actions) setActions(null);
         else {
           shutdown();
-          navigate('/');
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, navigate, onCore, showSettings, shutdown]);
+  }, [actions, onCore, showSettings, shutdown]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   // The setup's sentences start with "Nexus": don't answer them.
@@ -1454,9 +1451,8 @@ function NexusPage() {
             className="jv-icon"
             onClick={() => {
               shutdown();
-              navigate('/');
             }}
-            aria-label="Exit voice mode (Esc)"
+            aria-label="Parar de ouvir (Esc)"
           >
             <X size={18} />
           </button>
