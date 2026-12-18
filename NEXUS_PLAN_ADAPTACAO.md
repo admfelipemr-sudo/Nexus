@@ -70,7 +70,8 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
   portados para a gaveta (backend `_ReplyRequest` valida e repassa). Providers/API keys pendentes.
 - [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar) e botão
   "Nova conversa". Falta apagar fatos e gerenciar sessões antigas.
-- [ ] **3. Agentes, ferramentas e integrações**
+- [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
+  (pausar/retomar/rodar) e ferramentas disponíveis. Falta criar/editar agente, canais e MCP.
 - [ ] **4. Data sources**
 - [ ] **5. Logs e monitoramento**
 

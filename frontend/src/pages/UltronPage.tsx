@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X } from 'lucide-react';
-import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
+import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot } from 'lucide-react';
+import { authHeaders, fetchAvailableTools, fetchManagedAgents, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, type ManagedAgent, type ToolInfo } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
@@ -563,6 +563,40 @@ function NexusPage() {
       setMemFacts([]);
     }
   }, []);
+
+  // Agentes e ferramentas: painel próprio da NEXUS (o legado tem a versão completa).
+  const [showAgents, setShowAgents] = useState(false);
+  const [agents, setAgents] = useState<ManagedAgent[] | null>(null);
+  const [agentTools, setAgentTools] = useState<ToolInfo[] | null>(null);
+  const [agentError, setAgentError] = useState('');
+  const loadAgents = useCallback(async () => {
+    setAgentError('');
+    try {
+      const [list, tools] = await Promise.all([fetchManagedAgents(), fetchAvailableTools()]);
+      setAgents(list);
+      setAgentTools(tools);
+    } catch (e) {
+      setAgentError((e as Error)?.message ?? 'falha ao carregar agentes');
+      setAgents([]);
+    }
+  }, []);
+  const decideAgent = useCallback(
+    async (agent: ManagedAgent, action: 'pause' | 'resume' | 'run') => {
+      try {
+        if (action === 'pause') await pauseManagedAgent(agent.id);
+        else if (action === 'resume') await resumeManagedAgent(agent.id);
+        else await runManagedAgent(agent.id);
+        await loadAgents();
+      } catch (e) {
+        setAgentError((e as Error)?.message ?? 'falha na ação');
+      }
+    },
+    [loadAgents],
+  );
+  const openAgents = useCallback(() => {
+    setShowAgents(true);
+    if (agents === null) void loadAgents();
+  }, [agents, loadAgents]);
 
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
@@ -1461,6 +1495,9 @@ function NexusPage() {
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
           </div>
+          <button className="jv-icon" onClick={openAgents} aria-label="Agentes e ferramentas" title="Agentes e ferramentas">
+            <Bot size={18} />
+          </button>
           <button
             className="jv-icon"
             onClick={() => {
@@ -1734,6 +1771,69 @@ function NexusPage() {
         </div>
       )}
 
+      {showAgents && (
+        <div className="jv-scrim" onClick={() => setShowAgents(false)}>
+          <aside className="jv-drawer" role="dialog" aria-label="Agentes e ferramentas" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head">
+              <h2>Agentes e ferramentas</h2>
+              <button className="jv-icon" onClick={() => setShowAgents(false)} aria-label="Fechar agentes">
+                <X size={18} />
+              </button>
+            </div>
+            {agentError && <p className="jv-hint">{agentError}</p>}
+            {agents === null ? (
+              <p className="jv-hint">Carregando...</p>
+            ) : agents.length ? (
+              <ul className="jv-agent-list">
+                {agents.map((a) => (
+                  <li key={a.id}>
+                    <div className="jv-agent-name">
+                      <b>{a.name}</b>
+                      <span className={`jv-agent-status ${a.status}`}>{a.status}</span>
+                    </div>
+                    <small>
+                      {a.agent_type}
+                      {a.current_activity ? ` · ${a.current_activity}` : ''}
+                    </small>
+                    <div className="jv-agent-actions">
+                      {a.status === 'paused' ? (
+                        <button className="jv-reset" onClick={() => void decideAgent(a, 'resume')}>
+                          Retomar
+                        </button>
+                      ) : (
+                        <button className="jv-reset" onClick={() => void decideAgent(a, 'pause')}>
+                          Pausar
+                        </button>
+                      )}
+                      <button className="jv-reset" onClick={() => void decideAgent(a, 'run')}>
+                        Rodar
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="jv-hint">Nenhum agente criado.</p>
+            )}
+            {agentTools && (
+              <>
+                <h3 className="jv-sub-head">Ferramentas ({agentTools.length})</h3>
+                <ul className="jv-agent-list">
+                  {agentTools.map((t) => (
+                    <li key={t.name}>
+                      <b>{t.name}</b>{' '}
+                      <small>
+                        {t.category}
+                        {t.configured ? '' : ' · não configurada'}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </aside>
+        </div>
+      )}
       {tour !== null && <NexusTour key={tour} start={tour} onClose={closeTour} />}
       {showSettings && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
@@ -2315,6 +2415,14 @@ const CSS = `
 .jv-memory-list small{opacity:.6;margin-left:6px}
 .jv-memory-search{display:flex;gap:8px;margin-top:10px}
 .jv-memory-search input{flex:1;min-width:0}
+.jv-agent-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;max-height:280px;overflow:auto}
+.jv-agent-list li{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px}
+.jv-agent-name{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.jv-agent-status{font-size:10px;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
+.jv-agent-status.running{color:var(--acc)}
+.jv-agent-status.error,.jv-agent-status.needs_attention{color:#ff6b6b}
+.jv-agent-actions{display:flex;gap:6px;margin-top:6px}
+.jv-sub-head{margin:14px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
 .jv-drawer{width:min(380px,100%);height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:20px 22px;background:#061118;border-left:1px solid var(--line);animation:jv-slide .25s ease-out}
 .jv-drawer-head{display:flex;justify-content:space-between;align-items:center}
 .jv-actions{width:min(520px,100%)}
