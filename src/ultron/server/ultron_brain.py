@@ -1917,7 +1917,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             logger.warning("Ultron stream failed: %s", exc)
             if req.events:
                 yield event_frame({"type": "error"})
-            yield " Sorry, something went wrong there."
+            yield " Desculpa, algo deu errado aí."
         finally:
             assistant_tools.remember_said(said)
 
