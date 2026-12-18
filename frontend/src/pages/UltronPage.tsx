@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot } from 'lucide-react';
-import { authHeaders, fetchAvailableTools, fetchManagedAgents, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, type ManagedAgent, type ToolInfo } from '../lib/api';
+import { authHeaders, createManagedAgent, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, updateManagedAgent, type AgentTemplate, type ManagedAgent, type ToolInfo } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
@@ -568,6 +568,11 @@ function NexusPage() {
   const [showAgents, setShowAgents] = useState(false);
   const [agents, setAgents] = useState<ManagedAgent[] | null>(null);
   const [agentTools, setAgentTools] = useState<ToolInfo[] | null>(null);
+  const [templates, setTemplates] = useState<AgentTemplate[] | null>(null);
+  const [newAgentName, setNewAgentName] = useState('');
+  const [newAgentTemplate, setNewAgentTemplate] = useState('');
+  const [editingAgent, setEditingAgent] = useState<string | null>(null);
+  const [instructionDraft, setInstructionDraft] = useState('');
   const [agentError, setAgentError] = useState('');
   const loadAgents = useCallback(async () => {
     setAgentError('');
@@ -575,6 +580,7 @@ function NexusPage() {
       const [list, tools] = await Promise.all([fetchManagedAgents(), fetchAvailableTools()]);
       setAgents(list);
       setAgentTools(tools);
+      fetchTemplates().then(setTemplates).catch(() => setTemplates([]));
     } catch (e) {
       setAgentError((e as Error)?.message ?? 'falha ao carregar agentes');
       setAgents([]);
@@ -597,6 +603,32 @@ function NexusPage() {
     setShowAgents(true);
     if (agents === null) void loadAgents();
   }, [agents, loadAgents]);
+  const createAgent = useCallback(async () => {
+    const name = newAgentName.trim();
+    if (!name) return;
+    try {
+      await createManagedAgent({ name, template_id: newAgentTemplate || undefined });
+      setNewAgentName('');
+      setNewAgentTemplate('');
+      await loadAgents();
+    } catch (e) {
+      setAgentError((e as Error)?.message ?? 'falha ao criar agente');
+    }
+  }, [newAgentName, newAgentTemplate, loadAgents]);
+  const saveInstruction = useCallback(
+    async (agent: ManagedAgent) => {
+      try {
+        await updateManagedAgent(agent.id, {
+          config: { ...(agent.config || {}), instruction: instructionDraft.trim() },
+        });
+        setEditingAgent(null);
+        await loadAgents();
+      } catch (e) {
+        setAgentError((e as Error)?.message ?? 'falha ao salvar instrução');
+      }
+    },
+    [instructionDraft, loadAgents],
+  );
 
   // ---------------------------------------------------------------- recording
   const startRecorder = useCallback(() => {
@@ -1781,6 +1813,24 @@ function NexusPage() {
               </button>
             </div>
             {agentError && <p className="jv-hint">{agentError}</p>}
+            <div className="jv-agent-new">
+              <input
+                value={newAgentName}
+                onChange={(e) => setNewAgentName(e.target.value)}
+                placeholder="Nome do novo agente"
+              />
+              <select value={newAgentTemplate} onChange={(e) => setNewAgentTemplate(e.target.value)}>
+                <option value="">Template padrão</option>
+                {(templates ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <button className="jv-reset" onClick={() => void createAgent()}>
+                Criar
+              </button>
+            </div>
             {agents === null ? (
               <p className="jv-hint">Carregando...</p>
             ) : agents.length ? (
@@ -1808,6 +1858,43 @@ function NexusPage() {
                       <button className="jv-reset" onClick={() => void decideAgent(a, 'run')}>
                         Rodar
                       </button>
+                    </div>
+                    <div className="jv-agent-instr">
+                      {editingAgent === a.id ? (
+                        <>
+                          <textarea
+                            value={instructionDraft}
+                            onChange={(e) => setInstructionDraft(e.target.value)}
+                            rows={3}
+                            placeholder="Instrução do agente..."
+                          />
+                          <div className="jv-agent-actions">
+                            <button className="jv-reset" onClick={() => void saveInstruction(a)}>
+                              Salvar
+                            </button>
+                            <button className="jv-reset" onClick={() => setEditingAgent(null)}>
+                              Cancelar
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {Boolean(a.config?.instruction) && (
+                            <small className="jv-agent-instr-text">
+                              {String(a.config.instruction).slice(0, 140)}
+                            </small>
+                          )}
+                          <button
+                            className="jv-reset"
+                            onClick={() => {
+                              setEditingAgent(a.id);
+                              setInstructionDraft(String(a.config?.instruction ?? ''));
+                            }}
+                          >
+                            Instrução
+                          </button>
+                        </>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -2423,6 +2510,11 @@ const CSS = `
 .jv-agent-status.error,.jv-agent-status.needs_attention{color:#ff6b6b}
 .jv-agent-actions{display:flex;gap:6px;margin-top:6px}
 .jv-sub-head{margin:14px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.jv-agent-new{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.jv-agent-new input,.jv-agent-new select{flex:1;min-width:120px}
+.jv-agent-instr{margin-top:6px}
+.jv-agent-instr textarea{width:100%;margin-top:6px;font:inherit;font-size:12px;background:transparent;color:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;resize:vertical}
+.jv-agent-instr-text{display:block;margin-top:4px;opacity:.7;font-size:11px}
 .jv-drawer{width:min(380px,100%);height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:20px 22px;background:#061118;border-left:1px solid var(--line);animation:jv-slide .25s ease-out}
 .jv-drawer-head{display:flex;justify-content:space-between;align-items:center}
 .jv-actions{width:min(520px,100%)}

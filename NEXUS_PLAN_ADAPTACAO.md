@@ -71,7 +71,8 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
 - [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar) e botão
   "Nova conversa". Falta apagar fatos e gerenciar sessões antigas.
 - [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
-  (pausar/retomar/rodar) e ferramentas disponíveis. Falta criar/editar agente, canais e MCP.
+  (pausar/retomar/rodar), cria agente por template, edita instrução e lista ferramentas.
+  Falta canais, MCP e demais integrações.
 - [ ] **4. Data sources**
 - [ ] **5. Logs e monitoramento**
 
