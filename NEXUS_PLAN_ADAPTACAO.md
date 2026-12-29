@@ -84,14 +84,16 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
   `GET/DELETE /v1/ultron/history/sessions/{id}`, `DELETE /v1/ultron/history`; `POST` aceita
   `session` opcional. O chat continua em `ultron_history.jsonl`. Testes:
   `tests/server/test_ultron_history_sessions.py`, `frontend/src/lib/phone.history.test.ts`.
-- [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
+- [x] **3. Agentes, ferramentas e integrações** — painel NEXUS lista agentes
   (pausar/retomar/rodar), cria agente por template, edita instrução, lista/desvincula/vincular
-  canais e lista ferramentas. MCP: /v1/tools já anexa ferramentas MCP (source 'mcp');
-  o tipo ToolInfo do frontend aceita 'mcp'. Falta UI/extra e demais integrações.
-- [ ] **4. Data sources** — parcial: drawer NEXUS lista conectores (/v1/connectors) com status,
-  trechos indexados e ações Conectar (OAuth) / Sincronizar. Falta configurar credenciais na NEXUS.
-- [ ] **5. Logs e monitoramento** — parcial: drawer NEXUS "Diagnóstico" lista as execuções
-  recentes (/v1/traces) e o log ao vivo do servidor (/v1/logs, polling 4s).
+  canais (select de tipos source 'channel' do /v1/tools + botão Vincular via bindAgentChannel)
+  e lista ferramentas. MCP: /v1/tools anexa ferramentas MCP (source 'mcp') e o tipo
+  ToolInfo do frontend aceita 'mcp' (teste `test_tools_endpoint_includes_mcp_tools`).
+- [x] **4. Data sources** — drawer NEXUS lista conectores (/v1/connectors) com status,
+  trechos indexados e ações Conectar (OAuth para Google Drive/Calendar/Contacts/Gmail/Tasks
+  via startServerOAuth), Sincronizar/Re-sync/Retry Sync e Disconnect.
+- [x] **5. Logs e monitoramento** — drawer NEXUS "Diagnóstico" lista as execuções
+  recentes (/v1/traces?limit=15) e o log ao vivo do servidor (/v1/logs, polling 4s).
 
 Critério de pronto: a função existe numa tela/controle da NEXUS, testada, e a seção correspondente
 sai do legado.
