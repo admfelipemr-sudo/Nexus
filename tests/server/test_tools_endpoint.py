@@ -170,3 +170,33 @@ def test_weather_tool_credentials_browser_lifecycle(tmp_path, monkeypatch):
     assert client.get("/v1/tools/get_weather/credentials/status").json() == {
         "OPENWEATHERMAP_API_KEY": False
     }
+
+
+def test_tools_endpoint_includes_mcp_tools(monkeypatch):
+    """GET /v1/tools appends MCP tools (source 'mcp') from _get_mcp_tools."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ultron.server import agent_manager_routes as amr
+    from ultron.server.agent_manager_routes import create_agent_manager_router
+
+    monkeypatch.setattr(
+        amr,
+        "_get_mcp_tools",
+        lambda app_state: (
+            [{"function": {"name": "mcp_probe", "description": "Probe tool"}}],
+            {},
+        ),
+    )
+    app = FastAPI()
+    tools_router = create_agent_manager_router(MagicMock())[3]
+    app.include_router(tools_router)
+    client = TestClient(app)
+
+    resp = client.get("/v1/tools")
+    assert resp.status_code == 200
+    tools = resp.json()["tools"]
+    mcp = next(t for t in tools if t["name"] == "mcp_probe")
+    assert mcp["category"] == "mcp"
+    assert mcp["source"] == "mcp"
+    assert mcp["configured"] is True

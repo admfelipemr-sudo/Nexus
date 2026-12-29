@@ -86,7 +86,8 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
   `tests/server/test_ultron_history_sessions.py`, `frontend/src/lib/phone.history.test.ts`.
 - [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
   (pausar/retomar/rodar), cria agente por template, edita instrução, lista/desvincula/vincular
-  canais e lista ferramentas. Falta MCP e demais integrações.
+  canais e lista ferramentas. MCP: /v1/tools já anexa ferramentas MCP (source 'mcp');
+  o tipo ToolInfo do frontend aceita 'mcp'. Falta UI/extra e demais integrações.
 - [ ] **4. Data sources** — parcial: drawer NEXUS lista conectores (/v1/connectors) com status,
   trechos indexados e ações Conectar (OAuth) / Sincronizar. Falta configurar credenciais na NEXUS.
 - [ ] **5. Logs e monitoramento** — parcial: drawer NEXUS "Diagnóstico" lista as execuções
