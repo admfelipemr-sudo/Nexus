@@ -74,7 +74,7 @@ const DEFAULTS: Settings = {
   browserVoz: '',
   kokoroVoz: 'bm_george',
   rate: 1.05,
-  model: 'qwen2.5:3b',
+  model: 'qwen2.5-coder:3b',
   replyStyle: 'short',
   callMe: '',
   wakeWord: false,
@@ -87,7 +87,7 @@ const DEFAULTS: Settings = {
 };
 
 const CLOUD_MODEL = 'cloud-auto';
-const LOCAL_FALLBACK_MODEL = 'qwen2.5:3b';
+const LOCAL_FALLBACK_MODEL = 'qwen2.5-coder:3b';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
@@ -379,7 +379,7 @@ function NexusPage() {
         setAvailableModels(uniq);
         setSettings((prev) => {
           if (prev.model === CLOUD_MODEL || uniq.includes(prev.model)) return prev;
-          const preferred: string = uniq.find((id) => id === LOCAL_FALLBACK_MODEL || id.startsWith('qwen2.5:3b')) || uniq[0] || prev.model;
+          const preferred: string = uniq.find((id) => id === LOCAL_FALLBACK_MODEL || id.startsWith('qwen2.5-coder:')) || uniq[0] || prev.model;
           const next: Settings = { ...prev, model: preferred };
           localStorage.setItem('nexus.settings', JSON.stringify(next));
           return next;

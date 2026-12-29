@@ -6,7 +6,7 @@ Objetivo: tornar o OpenJarvis a AI pessoal mais completa possível, sempre busca
 - Comando `nexus` disponível em `~/.local/bin/nexus` (está no PATH)
 - Backend roda em `http://127.0.0.1:8000` (porta padrão)
 - `nexus-on` liga o backend rapidamente
-- Modelo configurado: `qwen2.5:3b` via Ollama (fallback para NIM/cloud)
+- Modelo configurado: `qwen2.5-coder:3b` via Ollama (fallback para NIM/cloud)
 - Config em `~/.openjarvis/config.toml`
 - Memória: `~/.openjarvis/` (agents.db, knowledge.db, memory, etc.)
 

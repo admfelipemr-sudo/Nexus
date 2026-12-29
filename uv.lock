@@ -4898,6 +4898,7 @@ tools-search = [
 voice = [
     { name = "kokoro" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "sounddevice" },
     { name = "soundfile" },
 ]
@@ -4968,6 +4969,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'memory-faiss'", specifier = ">=1.24" },
     { name = "numpy", marker = "extra == 'speech'", specifier = ">=1.24" },
     { name = "numpy", marker = "extra == 'voice'", specifier = ">=1.24" },
+    { name = "scipy", marker = "extra == 'voice'", specifier = ">=1.11" },
     { name = "nvidia-ml-py", specifier = ">=12.560.30" },
     { name = "onnxruntime", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'desktop'", specifier = "<1.24" },
     { name = "onnxruntime", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin' and extra == 'speech'", specifier = "<1.24" },

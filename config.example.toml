@@ -11,7 +11,7 @@ default = "ollama"
 [intelligence]
 # Modelo padrão. Qualquer modelo do engine configurado (Ollama ou endpoint
 # OpenAI-compatible) serve.
-default_model = "qwen2.5:3b"
+default_model = "qwen2.5-coder:3b"
 
 [agent]
 default_agent = "simple"

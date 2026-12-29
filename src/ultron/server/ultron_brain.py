@@ -37,7 +37,9 @@ logger = logging.getLogger(__name__)
 OMNIROUTE = os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128").rstrip("/")
 CLOUD_MODEL = os.environ.get("ULTRON_CLOUD_MODEL", "ultron-free")
 # The brain that picks tools; default to local Nexus/Ollama model on this setup.
-BRAIN_MODEL = os.environ.get("ULTRON_BRAIN_MODEL", os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen2.5:3b"))
+BRAIN_MODEL = os.environ.get(
+    "ULTRON_BRAIN_MODEL", os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen2.5-coder:3b")
+)
 # Any OpenAI-compatible provider instead of OmniRoute: ULTRON_PROVIDER=gemini and its
 # key in ~/.openjarvis/cloud-keys.env (ULTRON_BRAIN_MODEL picks another model).
 # ponytail: one provider at a time; failover across providers is OmniRoute's job (#50).
@@ -82,7 +84,7 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
 
 
 LOCAL_URL = os.environ.get("OLLAMA_HOST", os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).rstrip("/")
-LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen2.5:3b")
+LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen2.5-coder:3b")
 
 _YES = re.compile(
     r"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
