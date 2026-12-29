@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot, Database, Activity } from 'lucide-react';
-import { authHeaders, createManagedAgent, fetchAgentChannels, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, unbindAgentChannel, updateManagedAgent, type AgentTemplate, type ChannelBinding, type ManagedAgent, type ToolInfo } from '../lib/api';
+import { authHeaders, bindAgentChannel, createManagedAgent, fetchAgentChannels, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, unbindAgentChannel, updateManagedAgent, type AgentTemplate, type ChannelBinding, type ManagedAgent, type ToolInfo } from '../lib/api';
 import { checkLink, clearHistory, deleteHistorySession, fetchHistory, fetchHistorySessions, fetchSessionHistory, hub, isSynced, listenOnce, loadLink, logTurn, newHistorySession, onPhone, savedHistorySession, saveLink, setHistorySession, speakNative, stopNative, type HistorySession, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
@@ -879,6 +879,7 @@ function NexusPage() {
   const [channelsFor, setChannelsFor] = useState<string | null>(null);
   const [agentChannels, setAgentChannels] = useState<ChannelBinding[]>([]);
   const [confirmUnbind, setConfirmUnbind] = useState<string | null>(null);
+  const [bindChannelType, setBindChannelType] = useState<string>('');
   const loadChannels = useCallback(async (agentId: string) => {
     setChannelsFor(agentId);
     setConfirmUnbind(null);
@@ -897,6 +898,16 @@ function NexusPage() {
       setAgentError((e as Error)?.message ?? 'falha ao desvincular canal');
     }
   }, []);
+  const bindChannel = useCallback(async (agentId: string) => {
+    if (!bindChannelType) return;
+    try {
+      await bindAgentChannel(agentId, bindChannelType);
+      setBindChannelType('');
+      await loadChannels(agentId);
+    } catch (e) {
+      setAgentError((e as Error)?.message ?? 'falha ao vincular canal');
+    }
+  }, [bindChannelType, loadChannels]);
 
   // Fontes de dados (conectores): listar, sincronizar e iniciar OAuth.
   type Connector = {
@@ -2315,6 +2326,26 @@ function NexusPage() {
                         ) : (
                           <p className="jv-hint">Nenhum canal vinculado.</p>
                         )}
+                        <div className="jv-agent-instr">
+                          <select
+                            value={bindChannelType}
+                            onChange={(e) => setBindChannelType(e.target.value)}
+                          >
+                            <option value="">Tipo de canal</option>
+                            {(agentTools ?? []).filter((t) => t.source === 'channel').map((t) => (
+                              <option key={t.name} value={t.name}>
+                                {t.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            className="jv-reset"
+                            onClick={() => void bindChannel(a.id)}
+                            disabled={!bindChannelType}
+                          >
+                            Vincular
+                          </button>
+                        </div>
                       </div>
                     )}
                   </li>
