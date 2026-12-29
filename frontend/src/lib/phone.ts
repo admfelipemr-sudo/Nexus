@@ -74,7 +74,41 @@ export async function checkLink(): Promise<boolean> {
 }
 
 // ------------------------------------------------------------- shared history
-export type HistoryEntry = { id: string; ts: number; role: 'user' | 'ultron'; text: string; from?: string };
+export type HistoryEntry = { id: string; ts: number; role: 'user' | 'ultron'; text: string; from?: string; session?: string };
+export type HistorySession = { id: string; started_at: number; updated_at: number; count: number; preview: string };
+
+const SESSION_KEY = 'ultron.session';
+
+/** Token of the current conversation, or '' when none was chosen yet. */
+export function savedHistorySession(): string {
+  try {
+    return localStorage.getItem(SESSION_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+/** Token of the conversation new turns belong to. */
+export function currentHistorySession(): string {
+  const saved = savedHistorySession();
+  return saved || newHistorySession();
+}
+
+/** Start a new conversation token (old ones stay in the history list). */
+export function newHistorySession(): string {
+  const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const id = `s-${rand}`;
+  setHistorySession(id);
+  return id;
+}
+
+export function setHistorySession(id: string): void {
+  try {
+    localStorage.setItem(SESSION_KEY, id);
+  } catch { /* private mode */ }
+}
 
 function readQueue(): HistoryEntry[] {
   try {
@@ -106,10 +140,11 @@ async function flushQueue(): Promise<void> {
 export async function logTurn(user: string, reply: string): Promise<void> {
   const ts = Date.now() / 1000;
   const from = onPhone() ? 'phone' : 'pc';
+  const session = currentHistorySession();
   const id = () => `${from}-${crypto.randomUUID()}`;
   const entries: HistoryEntry[] = [
-    { id: id(), ts, role: 'user', text: user, from },
-    { id: id(), ts: ts + 0.001, role: 'ultron', text: reply, from },
+    { id: id(), ts, role: 'user', text: user, from, session },
+    { id: id(), ts: ts + 0.001, role: 'ultron', text: reply, from, session },
   ];
   if (isSynced() && (await postHistory(entries, authHeaders()))) return;
   if (onPhone()) localStorage.setItem(QUEUE, JSON.stringify([...readQueue(), ...entries].slice(-400)));
@@ -123,6 +158,45 @@ export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
   } catch {
     return [];
   }
+}
+
+/** Old conversations stored on the PC, newest first. */
+export async function fetchHistorySessions(limit = 30): Promise<HistorySession[]> {
+  if (!isSynced()) return [];
+  const r = await fetch(`${hub()}/v1/ultron/history/sessions?limit=${limit}`, { headers: authHeaders() });
+  if (!r.ok) throw new Error(`histórico ${r.status}`);
+  const d = (await r.json()) as { sessions?: HistorySession[] };
+  return d.sessions ?? [];
+}
+
+/** One old conversation's messages (oldest first). */
+export async function fetchSessionHistory(sessionId: string, limit = 500): Promise<HistoryEntry[]> {
+  if (!isSynced()) return [];
+  const r = await fetch(
+    `${hub()}/v1/ultron/history/sessions/${encodeURIComponent(sessionId)}?limit=${limit}`,
+    { headers: authHeaders() },
+  );
+  if (!r.ok) throw new Error(`sessão ${r.status}`);
+  const d = (await r.json()) as { entries?: HistoryEntry[] };
+  return d.entries ?? [];
+}
+
+export async function deleteHistorySession(sessionId: string): Promise<void> {
+  if (!isSynced()) throw new Error('sem PC vinculado');
+  const r = await fetch(`${hub()}/v1/ultron/history/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!r.ok) throw new Error(`apagar ${r.status}`);
+}
+
+export async function clearHistory(): Promise<void> {
+  if (!isSynced()) throw new Error('sem PC vinculado');
+  const r = await fetch(`${hub()}/v1/ultron/history`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!r.ok) throw new Error(`limpar ${r.status}`);
 }
 
 // ------------------------------------------------- Android speech in and out

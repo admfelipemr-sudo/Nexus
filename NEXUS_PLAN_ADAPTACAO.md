@@ -75,8 +75,15 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
   fallback local). Endpoints: `GET /v1/cloud/keys`, `PUT/DELETE /v1/cloud/keys/{KEY}`.
   Testes: `tests/server/test_cloud_keys.py`, `test_cloud_router.py`. Seção legada de
   chaves fica restrita ao app Tauri (o painel `/legacy` não é mais a interface padrão).
-- [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar/esquecer
-  com confirmação) e botão "Nova conversa". Falta gerenciar sessões antigas.
+- [x] **2. Histórico e memória** — gaveta NEXUS com memória de fatos (listar/filtrar/esquecer
+  com confirmação) e seção "Histórico" para conversas antigas do PC e do celular: lista
+  sessões (data, prévia, nº de mensagens), abre uma sessão retomando o contexto no modelo,
+  apaga uma sessão e limpa tudo com confirmação em dois cliques. "Nova conversa" cria outro
+  token de sessão sem perder as antigas; linhas antigas sem token são agrupadas por janela
+  de 30 min. Endpoints: `GET /v1/ultron/history/sessions`,
+  `GET/DELETE /v1/ultron/history/sessions/{id}`, `DELETE /v1/ultron/history`; `POST` aceita
+  `session` opcional. O chat continua em `ultron_history.jsonl`. Testes:
+  `tests/server/test_ultron_history_sessions.py`, `frontend/src/lib/phone.history.test.ts`.
 - [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes
   (pausar/retomar/rodar), cria agente por template, edita instrução, lista/desvincula canais
   e lista ferramentas. Falta vincular canais, MCP e demais integrações.

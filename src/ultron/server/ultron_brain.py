@@ -10,6 +10,7 @@ it. Credentials come from GMAIL_ADDRESS / GMAIL_APP_PASSWORD (loaded from
 from __future__ import annotations
 
 import email
+import hashlib
 import imaplib
 import json
 import logging
@@ -2262,13 +2263,114 @@ def _history_file():  # noqa: ANN202
     return get_config_dir() / "ultron_history.jsonl"
 
 
-def _history_tail(limit: int) -> list[dict[str, Any]]:
+_SESSION_RE = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
+_LEGACY_SESSION_GAP = 30 * 60  # seconds: old lines without a session split here
+
+
+def _history_all() -> list[dict[str, Any]]:
     path = _history_file()
     if not path.exists():
         return []
     # ponytail: reads the whole file; fine for years of chat at a few KB/day.
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
-    return [json.loads(x) for x in lines if x.strip()]
+    entries: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("text"), str):
+            entries.append(entry)
+    return entries
+
+
+def _history_tail(limit: int) -> list[dict[str, Any]]:
+    if limit <= 0:
+        return []
+    return _history_all()[-limit:]
+
+
+def _history_write(entries: list[dict[str, Any]]) -> None:
+    from ultron.security.file_utils import secure_write_text
+
+    payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries)
+    secure_write_text(_history_file(), payload)
+
+
+def _entry_ts(entry: dict[str, Any]) -> float:
+    try:
+        return float(entry.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _legacy_session_id(entry: dict[str, Any]) -> str:
+    seed = str(entry.get("id") or entry.get("text") or "")
+    return "legacy-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
+
+
+def _history_session_groups() -> dict[str, dict[str, Any]]:
+    """Group history lines into conversations.
+
+    New lines carry a client-made ``session`` token. Lines from older versions
+    have none, so they are split whenever more than 30 minutes pass between
+    them, with a stable id derived from the first line.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    last_legacy_id: str | None = None
+    last_legacy_ts: float | None = None
+    for index, entry in enumerate(_history_all()):
+        ts = _entry_ts(entry)
+        raw_session = entry.get("session")
+        if isinstance(raw_session, str) and _SESSION_RE.fullmatch(raw_session):
+            key = raw_session
+            last_legacy_id = None
+        else:
+            if (
+                last_legacy_id is not None
+                and last_legacy_ts is not None
+                and abs(ts - last_legacy_ts) <= _LEGACY_SESSION_GAP
+            ):
+                key = last_legacy_id
+            else:
+                key = _legacy_session_id(entry)
+            last_legacy_id = key
+            last_legacy_ts = ts
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "id": key,
+                "started_at": ts,
+                "updated_at": ts,
+                "items": [],
+            }
+            groups[key] = group
+        group["items"].append((index, entry))
+        group["started_at"] = min(group["started_at"], ts)
+        group["updated_at"] = max(group["updated_at"], ts)
+    return groups
+
+
+def _session_summary(group: dict[str, Any]) -> dict[str, Any]:
+    entries = [e for _, e in group["items"]]
+    first = next(
+        (e for e in entries if e.get("role") == "user" and e.get("text")),
+        entries[0] if entries else {},
+    )
+    preview = " ".join(str(first.get("text", "")).split())[:80]
+    return {
+        "id": group["id"],
+        "started_at": group["started_at"],
+        "updated_at": group["updated_at"],
+        "count": len(entries),
+        "preview": preview,
+    }
+
+
+def _history_session_list() -> list[dict[str, Any]]:
+    sessions = [_session_summary(g) for g in _history_session_groups().values()]
+    return sorted(sessions, key=lambda s: s["updated_at"], reverse=True)
 
 
 @ultron_router.get("/v1/ultron/history")
@@ -2276,6 +2378,51 @@ def ultron_history(request: Request, limit: int = 60) -> dict[str, Any]:
     """The chat both the PC and the phone see (newest last)."""
     _check(request)
     return {"entries": _history_tail(max(1, min(limit, 500)))}
+
+
+@ultron_router.get("/v1/ultron/history/sessions")
+def ultron_history_sessions(request: Request, limit: int = 30) -> dict[str, Any]:
+    """Old conversations (sessions), newest first."""
+    _check(request)
+    sessions = _history_session_list()
+    return {"sessions": sessions[: max(1, min(limit, 200))]}
+
+
+@ultron_router.get("/v1/ultron/history/sessions/{session_id}")
+def ultron_history_session(
+    request: Request, session_id: str, limit: int = 500
+) -> dict[str, Any]:
+    """One old conversation, oldest line first."""
+    _check(request)
+    groups = _history_session_groups()
+    group = groups.get(session_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    entries = [e for _, e in group["items"]]
+    return {"id": session_id, "entries": entries[-max(1, min(limit, 2000)) :]}
+
+
+@ultron_router.delete("/v1/ultron/history/sessions/{session_id}")
+def ultron_history_session_delete(request: Request, session_id: str) -> dict[str, int]:
+    """Delete one old conversation."""
+    _check(request)
+    groups = _history_session_groups()
+    group = groups.get(session_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    removed = {index for index, _ in group["items"]}
+    kept = [e for i, e in enumerate(_history_all()) if i not in removed]
+    _history_write(kept)
+    return {"deleted": len(removed)}
+
+
+@ultron_router.delete("/v1/ultron/history")
+def ultron_history_clear(request: Request) -> dict[str, int]:
+    """Delete the whole shared chat history."""
+    _check(request)
+    deleted = len(_history_all())
+    _history_write([])
+    return {"deleted": deleted}
 
 
 @ultron_router.post("/v1/ultron/history")
@@ -2292,15 +2439,17 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
         if not isinstance(text, str) or not text.strip() or not eid or eid in seen:
             continue
         seen.add(eid)
-        added.append(
-            {
-                "id": eid,
-                "ts": float(e.get("ts") or time.time()),
-                "role": e["role"],
-                "text": text[:4000],
-                "from": "phone" if e.get("from") == "phone" else "pc",
-            }
-        )
+        item = {
+            "id": eid,
+            "ts": float(e.get("ts") or time.time()),
+            "role": e["role"],
+            "text": text[:4000],
+            "from": "phone" if e.get("from") == "phone" else "pc",
+        }
+        session = e.get("session")
+        if isinstance(session, str) and _SESSION_RE.fullmatch(session):
+            item["session"] = session
+        added.append(item)
     if added:
         path = _history_file()
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Plus, Send, Settings2, Square, X, Bot, Database, Activity } from 'lucide-react';
 import { authHeaders, createManagedAgent, fetchAgentChannels, fetchAvailableTools, fetchManagedAgents, fetchTemplates, pauseManagedAgent, resumeManagedAgent, runManagedAgent, synthesizeSpeech, transcribeAudio, unbindAgentChannel, updateManagedAgent, type AgentTemplate, type ChannelBinding, type ManagedAgent, type ToolInfo } from '../lib/api';
-import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
+import { checkLink, clearHistory, deleteHistorySession, fetchHistory, fetchHistorySessions, fetchSessionHistory, hub, isSynced, listenOnce, loadLink, logTurn, newHistorySession, onPhone, savedHistorySession, saveLink, setHistorySession, speakNative, stopNative, type HistorySession, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho, tooShortToJudge } from '../lib/echo';
 import { useSupporter } from '../lib/early';
@@ -92,8 +92,19 @@ const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
 const HISTORY_LIMIT = 12;
-const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
+
+function formatSessionTime(ts: number): string {
+  const date = new Date(ts * 1000);
+  const options: Intl.DateTimeFormatOptions = {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+  return date.toLocaleString([], options);
+}
 const FOLLOW_UP_MS = 30000; // wake word needed de novo after 30 s of quiet
 // Digaing just one of these while Nexus talks stops it, with no reply.
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
@@ -319,12 +330,31 @@ function NexusPage() {
   const relink = useCallback(async () => {
     const ok = await checkLink();
     if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
-    // Shared chat: show where you left off (on the PC or the phone), and remember it.
-    const past = await fetchHistory();
+    // Shared chat: resume the current conversation (or the newest one saved
+    // on the PC), and show where you left off.
+    let past: Array<{ id: string; ts: number; role: 'user' | 'ultron'; text: string; from?: string }> = [];
+    if (isSynced()) {
+      try {
+        const sessions = await fetchHistorySessions(50);
+        let current = savedHistorySession();
+        if (!current) {
+          if (sessions.length) {
+            current = sessions[0].id;
+            setHistorySession(current);
+          } else {
+            current = newHistorySession();
+          }
+        }
+        if (sessions.some((s) => s.id === current)) past = await fetchSessionHistory(current);
+      } catch {
+        past = await fetchHistory();
+      }
+    } else {
+      past = await fetchHistory();
+    }
     setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
-    const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
     if (!historyRef.current.length)
-      historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: ((e.role as string) === 'ultron' || (e.role as string) === 'nexus') ? 'assistant' : 'user', content: e.text }));
+      historyRef.current = past.slice(-10).map((e) => ({ role: ((e.role as string) === 'ultron' || (e.role as string) === 'nexus') ? 'assistant' : 'user', content: e.text }));
   }, []);
   useEffect(() => {
     void relink();
@@ -539,12 +569,12 @@ function NexusPage() {
 
   const say = useCallback((line: Line) => setLog((l) => [...l.slice(-60), line]), []);
 
-  // Uma conversa nova: zera o contexto enviado ao modelo e marca a partir de quando
-  // o histórico antigo não deve mais ser enviado.
+  // Uma conversa nova: zera o contexto enviado ao modelo e começa outra sessão
+  // no histórico (as antigas continuam disponíveis na gaveta).
   const newConversation = useCallback(() => {
     historyRef.current = [];
     replyRef.current = '';
-    localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
+    newHistorySession();
   }, []);
 
   // Memória canônica: fatos que a Nexus lembra (gaveta), com id para esquecer.
@@ -584,6 +614,97 @@ function NexusPage() {
     },
     [loadFacts, memQuery],
   );
+
+  // Histórico: sessões antigas (listar, abrir, apagar e limpar tudo).
+  const [historySessions, setHistorySessions] = useState<HistorySession[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [historyBusy, setHistoryBusy] = useState('');
+  const [confirmDeleteSession, setConfirmDeleteSession] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const loadHistorySessions = useCallback(async () => {
+    setHistoryError('');
+    try {
+      setHistorySessions(await fetchHistorySessions(50));
+    } catch (e) {
+      setHistoryError((e as Error)?.message ?? 'falha ao carregar histórico');
+      setHistorySessions([]);
+    }
+  }, []);
+  useEffect(() => {
+    if (showSettings) void loadHistorySessions();
+  }, [showSettings, loadHistorySessions]);
+  const openHistorySession = useCallback(
+    async (s: HistorySession) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setHistoryBusy(s.id);
+      setHistoryError('');
+      try {
+        const entries = await fetchSessionHistory(s.id);
+        setHistorySession(s.id);
+        historyRef.current = entries.slice(-10).map((e) => ({
+          role: (e.role as string) === 'ultron' || (e.role as string) === 'nexus' ? 'assistant' : 'user',
+          content: e.text,
+        }));
+        replyRef.current = '';
+        setLog(
+          entries.map((e) => ({
+            role: e.role,
+            text: e.text,
+            meta: e.from === 'phone' ? 'phone' : undefined,
+          })),
+        );
+        go('idle');
+        setShowSettings(false);
+      } catch (e) {
+        setHistoryError((e as Error)?.message ?? 'falha ao abrir conversa');
+      } finally {
+        setHistoryBusy('');
+      }
+    },
+    [go],
+  );
+  const removeHistorySession = useCallback(
+    async (s: HistorySession) => {
+      setHistoryBusy(s.id);
+      setHistoryError('');
+      try {
+        await deleteHistorySession(s.id);
+        if (savedHistorySession() === s.id) {
+          abortRef.current?.abort();
+          abortRef.current = null;
+          newConversation();
+          setLog([]);
+          go('idle');
+        }
+        setConfirmDeleteSession(null);
+        await loadHistorySessions();
+      } catch (e) {
+        setHistoryError((e as Error)?.message ?? 'falha ao apagar conversa');
+      } finally {
+        setHistoryBusy('');
+      }
+    },
+    [go, loadHistorySessions, newConversation],
+  );
+  const wipeHistory = useCallback(async () => {
+    setHistoryBusy('__all__');
+    setHistoryError('');
+    try {
+      await clearHistory();
+      abortRef.current?.abort();
+      abortRef.current = null;
+      newConversation();
+      setLog([]);
+      setConfirmClearHistory(false);
+      go('idle');
+      await loadHistorySessions();
+    } catch (e) {
+      setHistoryError((e as Error)?.message ?? 'falha ao limpar histórico');
+    } finally {
+      setHistoryBusy('');
+    }
+  }, [go, loadHistorySessions, newConversation]);
 
   // Provedores de nuvem: status das chaves (nunca a chave inteira) e modelos.
   type CloudProvider = {
@@ -2456,6 +2577,82 @@ function NexusPage() {
                 </div>
               ))}
               {providers === null && <p className="jv-hint">Carregando provedores...</p>}
+            </fieldset>
+
+            <fieldset>
+              <legend>Histórico</legend>
+              <p className="jv-hint">Conversas antigas do PC e do celular. Abrir uma retoma o contexto dela.</p>
+              <div className="jv-memory-search">
+                <button className="jv-reset" onClick={() => void loadHistorySessions()}>
+                  Atualizar
+                </button>
+                {historySessions && historySessions.length > 0 &&
+                  (confirmClearHistory ? (
+                    <>
+                      <button
+                        className="jv-reset"
+                        disabled={historyBusy === '__all__'}
+                        onClick={() => void wipeHistory()}
+                      >
+                        Confirmar limpeza
+                      </button>
+                      <button className="jv-reset" onClick={() => setConfirmClearHistory(false)}>
+                        Cancelar
+                      </button>
+                    </>
+                  ) : (
+                    <button className="jv-reset" onClick={() => setConfirmClearHistory(true)}>
+                      Limpar tudo
+                    </button>
+                  ))}
+              </div>
+              {historyError && <p className="jv-hint jv-error">{historyError}</p>}
+              {historySessions === null ? (
+                <p className="jv-hint">Carregando...</p>
+              ) : historySessions.length ? (
+                <ul className="jv-agent-list">
+                  {historySessions.map((s) => (
+                    <li key={s.id}>
+                      <div className="jv-agent-name">
+                        <b>{s.preview || '(sem texto)'}</b>
+                        <span className="jv-agent-status">
+                          {s.count === 1 ? '1 mensagem' : `${s.count} mensagens`}
+                        </span>
+                      </div>
+                      <small>{formatSessionTime(s.updated_at)}</small>
+                      <div className="jv-agent-actions">
+                        <button
+                          className="jv-reset"
+                          disabled={historyBusy === s.id}
+                          onClick={() => void openHistorySession(s)}
+                        >
+                          Abrir
+                        </button>
+                        {confirmDeleteSession === s.id ? (
+                          <>
+                            <button
+                              className="jv-reset"
+                              disabled={historyBusy === s.id}
+                              onClick={() => void removeHistorySession(s)}
+                            >
+                              Confirmar
+                            </button>
+                            <button className="jv-reset" onClick={() => setConfirmDeleteSession(null)}>
+                              Cancelar
+                            </button>
+                          </>
+                        ) : (
+                          <button className="jv-reset" onClick={() => setConfirmDeleteSession(s.id)}>
+                            Apagar
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="jv-hint">Nenhuma conversa salva ainda.</p>
+              )}
             </fieldset>
 
             <fieldset>
