@@ -233,6 +233,14 @@ def serve(
     # credential store. Restore them before engines and tools are constructed
     # so availability checks and tool instances see the same environment.
     inject_credentials()
+    # Cloud keys saved from the Nexus settings panel live in cloud-keys.env;
+    # mirror them into os.environ before engines are selected/built.
+    from ultron.server.cloud_keys import (  # noqa: PLC0415
+        has_configured_provider,
+        load_keys_into_env,
+    )
+
+    load_keys_into_env()
 
     config = load_config()
 
@@ -285,12 +293,8 @@ def serve(
     # MultiEngine after local discovery so healthy local fallbacks such as
     # Ollama stay visible even when the configured preferred engine is MLX.
     cloud_engine = None
-    _has_cloud = (
-        os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("ANTHROPIC_API_KEY")
-        or os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("GOOGLE_API_KEY")
-        or os.environ.get("OPENROUTER_API_KEY")
+    _has_cloud = has_configured_provider() or bool(
+        os.environ.get("OPENAI_CODEX_API_KEY")
     )
     if _has_cloud and engine_name != "cloud":
         try:

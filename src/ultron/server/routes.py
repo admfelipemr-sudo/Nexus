@@ -1335,6 +1335,9 @@ async def reload_cloud_engine(request: Request):
 
         cloud = CloudEngine()
         if not cloud.health():
+            # No usable key remains: drop any stale cloud engine so removed
+            # credentials stop working in this process right away.
+            _remove_cloud_engine(request)
             return {
                 "status": "no_cloud",
                 "message": "No cloud models available (check API keys)",
@@ -1348,10 +1351,13 @@ async def reload_cloud_engine(request: Request):
 
     if isinstance(inner, MultiEngine):
         # Replace or insert the cloud entry in the existing MultiEngine.
+        old_cloud = [e for k, e in inner._engines if k == "cloud"]
         new_engines = [(k, e) for k, e in inner._engines if k != "cloud"]
         new_engines.append(("cloud", cloud))
         inner._engines = new_engines
         inner._refresh_map()
+        for old in old_cloud:
+            _close_engine_quietly(old)
     else:
         # Wrap the existing engine (which may be security-wrapped) with a new
         # MultiEngine that includes the cloud engine.
@@ -1364,6 +1370,38 @@ async def reload_cloud_engine(request: Request):
         request.app.state.engine_name = "multi"
 
     return {"status": "ok", "message": "Cloud engine reloaded"}
+
+
+def _close_engine_quietly(engine: Any) -> None:
+    try:
+        close = getattr(engine, "close", None)
+        if callable(close):
+            close()
+    except Exception:
+        logging.getLogger("ultron.server").debug(
+            "Failed to close replaced cloud engine", exc_info=True
+        )
+
+
+def _remove_cloud_engine(request: Request) -> None:
+    """Drop the cloud entry from the server's MultiEngine, if present."""
+    app = getattr(request, "app", None)
+    state = getattr(app, "state", None) if app is not None else None
+    outer = getattr(state, "engine", None) if state is not None else None
+    if outer is None:
+        return
+    from ultron.engine.multi import MultiEngine
+
+    inner = getattr(outer, "_inner", outer)
+    if not isinstance(inner, MultiEngine):
+        return
+    old_cloud = [e for k, e in inner._engines if k == "cloud"]
+    if not old_cloud:
+        return
+    inner._engines = [(k, e) for k, e in inner._engines if k != "cloud"]
+    inner._refresh_map()
+    for old in old_cloud:
+        _close_engine_quietly(old)
 
 
 @router.get("/v1/savings")

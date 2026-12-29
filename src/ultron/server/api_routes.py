@@ -74,6 +74,10 @@ class OptimizeRunRequest(BaseModel):
     max_samples: int = 50
 
 
+class CloudKeyRequest(BaseModel):
+    value: str
+
+
 # ---- Agent routes ----
 
 agents_router = APIRouter(prefix="/v1/agents", tags=["agents"])
@@ -1365,6 +1369,62 @@ def recent_logs(limit: int = 100):
     return {"lines": list(_LOG_RING)[-max(1, min(limit, 400)) :]}
 
 
+# ---- Cloud provider keys: status/save/remove from the Nexus settings panel ----
+
+cloud_keys_router = APIRouter(prefix="/v1/cloud", tags=["cloud"])
+
+
+async def _reload_cloud_after_key_change(request: Request) -> Dict[str, Any]:
+    """Hot-reload the cloud engine after a key was saved or removed."""
+    if getattr(request.app.state, "engine", None) is None:
+        return {"status": "skipped"}
+    try:
+        from ultron.server.routes import reload_cloud_engine
+
+        return await reload_cloud_engine(request)
+    except Exception as exc:
+        logger.warning("Cloud engine reload failed: %s", exc)
+        return {"status": "error", "message": str(exc)}
+
+
+@cloud_keys_router.get("/keys")
+def cloud_keys_list():
+    """Cloud providers with configured status (never the full key)."""
+    from ultron.server import cloud_keys
+
+    return {"providers": cloud_keys.provider_statuses()}
+
+
+@cloud_keys_router.put("/keys/{key_name}")
+async def cloud_key_save(key_name: str, req: CloudKeyRequest, request: Request):
+    """Save one provider API key to cloud-keys.env and reload the cloud engine."""
+    from ultron.server import cloud_keys
+
+    try:
+        cloud_keys.save_key(key_name, req.value)
+    except cloud_keys.CloudKeyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    reload_result = await _reload_cloud_after_key_change(request)
+    return {"providers": cloud_keys.provider_statuses(), "reload": reload_result}
+
+
+@cloud_keys_router.delete("/keys/{key_name}")
+async def cloud_key_delete(key_name: str, request: Request):
+    """Remove one provider API key and reload the cloud engine."""
+    from ultron.server import cloud_keys
+
+    try:
+        deleted = cloud_keys.delete_key(key_name)
+    except cloud_keys.CloudKeyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    reload_result = await _reload_cloud_after_key_change(request)
+    return {
+        "deleted": deleted,
+        "providers": cloud_keys.provider_statuses(),
+        "reload": reload_result,
+    }
+
+
 def include_all_routes(app) -> None:
     """Include all extended API routers in a FastAPI app."""
     _install_log_ring()
@@ -1375,6 +1435,7 @@ def include_all_routes(app) -> None:
     app.include_router(approval_router)
     app.include_router(agents_router)
     app.include_router(logs_router)
+    app.include_router(cloud_keys_router)
     app.include_router(memory_router)
     app.include_router(traces_router)
     app.include_router(telemetry_router)
@@ -1428,6 +1489,7 @@ def include_all_routes(app) -> None:
 __all__ = [
     "include_all_routes",
     "agents_router",
+    "cloud_keys_router",
     "memory_router",
     "traces_router",
     "telemetry_router",

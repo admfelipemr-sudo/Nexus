@@ -49,6 +49,8 @@ Para só conferir o ambiente, sem alterar nada:
   legível. A memória canônica são os bancos `~/.openjarvis/*.db`.
 - `~/.openjarvis/skills/` — skills em markdown (`SKILL.md`) ou TOML.
 - Chaves de provedores: `~/.openjarvis/cloud-keys.env` (nunca no repositório).
+  Também podem ser configuradas em **Configurações > Provedores de nuvem** na
+  NEXUS (gravadas com permissão `600`, nunca exibidas por inteiro).
 
 ## Privacidade
 - Tudo roda local por padrão; a API escuta só em loopback.

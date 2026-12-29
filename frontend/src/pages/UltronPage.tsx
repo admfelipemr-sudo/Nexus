@@ -585,6 +585,109 @@ function NexusPage() {
     [loadFacts, memQuery],
   );
 
+  // Provedores de nuvem: status das chaves (nunca a chave inteira) e modelos.
+  type CloudProvider = {
+    id: string;
+    label: string;
+    key: string;
+    placeholder: string;
+    configured: boolean;
+    hint: string;
+    models: string[];
+  };
+  const [providers, setProviders] = useState<CloudProvider[] | null>(null);
+  const [providerDrafts, setProviderDrafts] = useState<Record<string, string>>({});
+  const [providerError, setProviderError] = useState('');
+  const [providerSaving, setProviderSaving] = useState('');
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
+  const loadProviders = useCallback(async () => {
+    try {
+      const r = await fetch(hub() + '/v1/cloud/keys', { headers: authHeaders() });
+      if (!r.ok) throw new Error(`provedores ${r.status}`);
+      const d = (await r.json()) as { providers?: CloudProvider[] };
+      setProviders(d.providers ?? []);
+    } catch (e) {
+      setProviderError((e as Error)?.message ?? 'falha ao carregar provedores');
+      setProviders([]);
+    }
+  }, []);
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
+  const saveProviderKey = useCallback(async (p: CloudProvider) => {
+    const value = (providerDrafts[p.key] ?? '').trim();
+    if (!value) return;
+    setProviderError('');
+    setProviderSaving(p.key);
+    try {
+      const r = await fetch(hub() + `/v1/cloud/keys/${p.key}`, {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ value }),
+      });
+      if (!r.ok) {
+        const d = (await r.json().catch(() => null)) as { detail?: string } | null;
+        throw new Error(d?.detail ?? `chave ${r.status}`);
+      }
+      const d = (await r.json()) as { providers?: CloudProvider[] };
+      if (d.providers) setProviders(d.providers);
+      setProviderDrafts((prev) => ({ ...prev, [p.key]: '' }));
+    } catch (e) {
+      setProviderError((e as Error)?.message ?? 'falha ao salvar a chave');
+    } finally {
+      setProviderSaving('');
+    }
+  }, [providerDrafts]);
+  const removeProviderKey = useCallback(async (p: CloudProvider) => {
+    setProviderError('');
+    setProviderSaving(p.key);
+    try {
+      const r = await fetch(hub() + `/v1/cloud/keys/${p.key}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!r.ok) {
+        const d = (await r.json().catch(() => null)) as { detail?: string } | null;
+        throw new Error(d?.detail ?? `remover ${r.status}`);
+      }
+      const d = (await r.json()) as { providers?: CloudProvider[] };
+      if (d.providers) setProviders(d.providers);
+      setConfirmRemoveKey(null);
+    } catch (e) {
+      setProviderError((e as Error)?.message ?? 'falha ao remover a chave');
+    } finally {
+      setProviderSaving('');
+    }
+  }, []);
+  // Modelos de nuvem dos provedores configurados (para o seletor "Cérebro").
+  const cloudModelOptions = Array.from(
+    new Map(
+      (providers ?? [])
+        .filter((p) => p.configured)
+        .flatMap((p) => p.models.map((id) => ({ id, provider: p.label }) as const))
+        .filter((m) => !availableModels.includes(m.id))
+        .map((m) => [m.id, m] as const),
+    ).values(),
+  );
+  const cloudModelIdsRef = useRef<Set<string>>(new Set());
+  cloudModelIdsRef.current = new Set(cloudModelOptions.map((m) => m.id));
+  // Se o provedor do modelo escolhido deixar de estar configurado, volta ao local.
+  useEffect(() => {
+    if (!providers) return;
+    const cloudIds = new Set(cloudModelOptions.map((m) => m.id));
+    setSettings((prev) => {
+      if (prev.model === CLOUD_MODEL || availableModels.includes(prev.model) || cloudIds.has(prev.model)) return prev;
+      const next = { ...prev, model: availableModels[0] || LOCAL_FALLBACK_MODEL };
+      try {
+        localStorage.setItem('nexus.settings', JSON.stringify(next));
+      } catch {
+        /* private mode */
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providers, availableModels]);
+
   // Agentes e ferramentas: painel próprio da NEXUS (o legado tem a versão completa).
   const [showAgents, setShowAgents] = useState(false);
   const [agents, setAgents] = useState<ManagedAgent[] | null>(null);
@@ -1119,13 +1222,17 @@ function NexusPage() {
         });
       };
 
-      const body = { model: s.model === CLOUD_MODEL ? LOCAL_FALLBACK_MODEL : s.model, messages, temperature: 0.6, max_tokens: s.replyStyle === 'short' ? 300 : 900 };
+      const directCloud = cloudModelIdsRef.current.has(s.model);
+      const body = { model: s.model === CLOUD_MODEL ? LOCAL_FALLBACK_MODEL : s.model, messages, temperature: s.temperature, max_tokens: s.maxTokens };
       const link = loadLink();
       const routes: Array<[string, object, HeadersInit]> = !isSynced()
         ? // Standalone phone: the user's own cloud key, straight from the phone.
           [[`${link.cloudBase.replace(/\/+$/, '')}/chat/completions`, { ...body, model: link.cloudModel || body.model }, { Authorization: `Bearer ${link.cloudKey}` }]]
         : onPhone()
-          ? [[`${hub()}/v1/chat/completions`, body, authHeaders()]] // /omni is the PC's dev proxy only
+          ? [
+              [`${hub()}/v1/chat/completions`, body, authHeaders()], // /omni is the PC's dev proxy only
+              [`${hub()}/v1/chat/completions`, { ...body, model: LOCAL_FALLBACK_MODEL }, authHeaders()],
+            ]
           : s.model === CLOUD_MODEL
           ? [
               ['/omni/v1/chat/completions', { ...body, reasoning_effort: 'none' }, {}],
@@ -1163,8 +1270,10 @@ function NexusPage() {
       };
       // The brain adds live data, Gmail, PC control, memory and reminders,
       // streamed so speech starts on the first sentence. If it fails before
-      // answering, we fall back to plain streaming chat below.
-      if (isSynced()) {
+      // answering, we fall back to plain streaming chat below. A cloud model
+      // chosen in the drawer goes straight to that provider (via the server's
+      // cloud router), since the brain defaults to OmniRoute/local.
+      if (isSynced() && !directCloud) {
         try {
           const r = await fetch(hub() + '/v1/ultron/reply/stream', {
             method: 'POST',
@@ -2261,6 +2370,9 @@ function NexusPage() {
                 {availableModels.map((id) => (
                   <option key={id} value={id}>Local · {id}</option>
                 ))}
+                {cloudModelOptions.map((m) => (
+                  <option key={m.id} value={m.id}>Nuvem · {m.id} ({m.provider})</option>
+                ))}
               </select>
             </label>
 
@@ -2291,6 +2403,60 @@ function NexusPage() {
                 }
               />
             </label>
+
+            <fieldset>
+              <legend>Provedores de nuvem (API keys)</legend>
+              <p className="jv-hint">As chaves ficam só em ~/.openjarvis/cloud-keys.env (permissão 600) e nunca voltam inteiras para a tela.</p>
+              {providerError && <p className="jv-hint jv-error">{providerError}</p>}
+              {(providers ?? []).map((p) => (
+                <div key={p.key} className="jv-provider">
+                  <div className="jv-provider-head">
+                    <span>{p.label}</span>
+                    <span className={p.configured ? 'jv-provider-on' : 'jv-provider-off'}>
+                      {p.configured ? `configurada ${p.hint}` : 'não configurada'}
+                    </span>
+                  </div>
+                  <div className="jv-provider-row">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      placeholder={p.placeholder}
+                      aria-label={`Chave de API ${p.label}`}
+                      value={providerDrafts[p.key] ?? ''}
+                      onChange={(e) => setProviderDrafts((d) => ({ ...d, [p.key]: e.target.value }))}
+                      onKeyDown={(e) => e.key === 'Enter' && void saveProviderKey(p)}
+                    />
+                    <button
+                      className="jv-reset"
+                      disabled={providerSaving === p.key || !(providerDrafts[p.key] ?? '').trim()}
+                      onClick={() => void saveProviderKey(p)}
+                    >
+                      {providerSaving === p.key ? 'Salvando...' : p.configured ? 'Trocar' : 'Salvar'}
+                    </button>
+                    {p.configured &&
+                      (confirmRemoveKey === p.key ? (
+                        <>
+                          <button
+                            className="jv-reset"
+                            disabled={providerSaving === p.key}
+                            onClick={() => void removeProviderKey(p)}
+                          >
+                            Confirmar
+                          </button>
+                          <button className="jv-reset" onClick={() => setConfirmRemoveKey(null)}>
+                            Cancelar
+                          </button>
+                        </>
+                      ) : (
+                        <button className="jv-reset" onClick={() => setConfirmRemoveKey(p.key)}>
+                          Remover
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              ))}
+              {providers === null && <p className="jv-hint">Carregando provedores...</p>}
+            </fieldset>
 
             <fieldset>
               <legend>Memória</legend>
@@ -2845,6 +3011,16 @@ const CSS = `
 .jv-swatches button.on{border-color:#fff}
 .jv-reset{height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
 .jv-reset:hover{color:var(--text);border-color:var(--acc)}
+.jv-reset:disabled{opacity:.45;cursor:default}
+.jv-provider{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+.jv-provider:last-of-type{border-bottom:0}
+.jv-provider-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-size:13px;color:var(--text)}
+.jv-provider-on{font-size:11px;color:#4ade80}
+.jv-provider-off{font-size:11px;color:var(--muted)}
+.jv-provider-row{display:flex;gap:6px;align-items:center}
+.jv-provider-row input{flex:1;min-width:0;height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#0a1a22;color:var(--text);font-size:14px}
+.jv-provider-row .jv-reset{padding:0 10px;font-size:13px;white-space:nowrap}
+.jv-error{color:#ff6b6b}
 .jv-tour-scrim{justify-content:center;align-items:center;z-index:20;background:rgba(0,0,0,.6)}
 .jv-tour{width:min(560px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;gap:12px;padding:24px 28px;font-size:15px;line-height:1.55;color:var(--text)}
 .jv-tour h2{margin:0;font:600 15px/1.2 "Cascadia Mono",Consolas,monospace;letter-spacing:.25em;text-transform:uppercase;color:var(--acc)}

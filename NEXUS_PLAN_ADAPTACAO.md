@@ -66,8 +66,15 @@ Regras: nunca remover o que funciona; segredos só em env; loopback-only; confir
 ## 5. Portas da interface NEXUS (app original isolado em `/legacy/*`)
 
 - [x] **0. NEXUS como única interface** — raiz renderiza a NEXUS; app original fora da navegação.
-- [ ] **1. Provedores/APIs e parâmetros de geração** — parcial: temperatura e máximo de tokens
-  portados para a gaveta (backend `_ReplyRequest` valida e repassa). Providers/API keys pendentes.
+- [x] **1. Provedores/APIs e parâmetros de geração** — gaveta NEXUS com temperatura/máximo
+  de tokens (`_ReplyRequest` valida e repassa) e seção "Provedores de nuvem (API keys)":
+  lista status (OpenAI, Anthropic, Google, OpenRouter, DeepSeek, MiniMax, Atlas Cloud),
+  salva/remove chaves em `~/.openjarvis/cloud-keys.env` (permissão `600`, só dica dos 4
+  últimos caracteres, recarga a quente do CloudEngine sem reiniciar) e libera os modelos
+  de nuvem no seletor "Cérebro" (vão direto ao provedor via `/v1/chat/completions`, com
+  fallback local). Endpoints: `GET /v1/cloud/keys`, `PUT/DELETE /v1/cloud/keys/{KEY}`.
+  Testes: `tests/server/test_cloud_keys.py`, `test_cloud_router.py`. Seção legada de
+  chaves fica restrita ao app Tauri (o painel `/legacy` não é mais a interface padrão).
 - [ ] **2. Histórico e memória** — parcial: memória de fatos na gaveta (listar/filtrar/esquecer
   com confirmação) e botão "Nova conversa". Falta gerenciar sessões antigas.
 - [ ] **3. Agentes, ferramentas e integrações** — parcial: painel NEXUS lista agentes

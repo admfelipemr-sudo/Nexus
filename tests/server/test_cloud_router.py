@@ -28,6 +28,8 @@ def test_gpt_oss_is_local(model):
         ("gpt-4o", "openai"),
         ("claude-sonnet-4-20250514", "anthropic"),
         ("gemini-2.5-pro", "google"),
+        ("MiniMax-M2.7", "minimax"),
+        ("deepseek-v4-pro", "deepseek"),
         ("openai/gpt-oss-20b", "openrouter"),
         ("openrouter/openai/gpt-oss-120b", "openrouter"),
         ("atlascloud/openai/gpt-oss-120b", "atlascloud"),
@@ -79,13 +81,39 @@ async def test_stream_cloud_normalizes_openrouter_model_before_forwarding(
     assert captured["model"] == expected_forwarded_model
 
 
+@pytest.mark.asyncio
+async def test_stream_cloud_deepseek_uses_env_key(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-deepseek-test")
+    captured: dict[str, str] = {}
+
+    async def fake_stream_openai(model, messages, temperature, max_tokens, **kwargs):
+        captured["model"] = model
+        captured.update(kwargs)
+        yield "ok"
+
+    monkeypatch.setattr(cloud_router, "_stream_openai", fake_stream_openai)
+
+    tokens = [
+        token
+        async for token in cloud_router.stream_cloud(
+            "deepseek-v4-flash", [Message(role="user", content="hi")]
+        )
+    ]
+
+    assert tokens == ["ok"]
+    assert captured["model"] == "deepseek-v4-flash"
+    assert captured["base_url"] == "https://api.deepseek.com/v1"
+    assert captured["api_key_name"] == "DEEPSEEK_API_KEY"
+
+
 def test_load_keys_strips_enclosing_quotes(tmp_path, monkeypatch):
     env_file = tmp_path / "cloud-keys.env"
     env_file.write_text(
         'OPENAI_API_KEY="sk-proj-double-quoted"\n'
         "ANTHROPIC_API_KEY='sk-ant-single-quoted'\n"
         "GEMINI_API_KEY=unquoted-key\n"
-        'OPENROUTER_API_KEY="sk-or-test"\n',
+        'OPENROUTER_API_KEY="sk-or-test"\n'
+        'DEEPSEEK_API_KEY="sk-deepseek-test"\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(cloud_router, "_CLOUD_ENV_FILE", env_file)
@@ -94,6 +122,7 @@ def test_load_keys_strips_enclosing_quotes(tmp_path, monkeypatch):
         "ANTHROPIC_API_KEY",
         "GEMINI_API_KEY",
         "OPENROUTER_API_KEY",
+        "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(k, raising=False)
 
@@ -102,6 +131,7 @@ def test_load_keys_strips_enclosing_quotes(tmp_path, monkeypatch):
     assert keys["ANTHROPIC_API_KEY"] == "sk-ant-single-quoted"
     assert keys["GEMINI_API_KEY"] == "unquoted-key"
     assert keys["OPENROUTER_API_KEY"] == "sk-or-test"
+    assert keys["DEEPSEEK_API_KEY"] == "sk-deepseek-test"
 
 
 def test_load_keys_utf8_with_unicode_comments(tmp_path, monkeypatch):
